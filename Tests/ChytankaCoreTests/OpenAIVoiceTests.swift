@@ -23,7 +23,7 @@ final class OpenAIVoiceTests: XCTestCase {
     XCTAssertEqual(requests.first, requests.last)
   }
 
-  func testSelectionSurvivesReopeningAndSharesOneSpeed() throws {
+  func testVoiceSelectionRoundTripsThroughUserDefaultsAndSharesOneSpeed() throws {
     let name = "chytanka.voice.tests.\(UUID())"
     let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
     defer { defaults.removePersistentDomain(forName: name) }
