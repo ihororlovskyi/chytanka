@@ -1,6 +1,8 @@
 /* Ukrainian menu and alert texts; English is the source language in code. */
 "Read Selection" = "Прочитати виділене";
 "Stop" = "Зупинити";
+"Stop · Right-click for menu" = "Зупинити · Правий клік відкриває меню";
+"Open Chytanka menu" = "Відкрити меню Читанки";
 "Voice" = "Голос";
 "Launch at Login" = "Запускати під час входу";
 "Launch at Login - Approval Required" = "Запускати під час входу - потрібне схвалення";
@@ -15,3 +17,23 @@
 "Registration usually fails when the app runs from outside /Applications. Move Chytanka.app to /Applications and try again." = "Зазвичай це стається, коли застосунок запущено не з /Applications. Перемістіть Chytanka.app у /Applications і спробуйте знову.";
 "Pronunciations: CMU Pronouncing Dictionary" = "Вимова: CMU Pronouncing Dictionary";
 "Download and Install %@" = "Завантажити й встановити %@";
+
+"Could not save the OpenAI key in Keychain." = "Не вдалося зберегти ключ OpenAI у В’язці ключів.";
+"Add your OpenAI API key in the Voice menu first." = "Спочатку додай ключ OpenAI API в меню «Голос».";
+"Select no more than 3,000 characters for OpenAI reading." = "Для озвучення через OpenAI виділи не більше 3000 символів.";
+"OpenAI rejected the request. Check your API key, credits, and model access." = "OpenAI відхилив запит. Перевір ключ API, кредити й доступ до моделі.";
+"Could not reach OpenAI or finish reading. Try again or select a local voice." = "Не вдалося підключитися до OpenAI або завершити озвучення. Спробуй ще раз або вибери системний голос.";
+"OpenAI did not return complete audio." = "OpenAI не повернув повне аудіо.";
+"Set or Remove OpenAI API Key…" = "Додати або видалити ключ OpenAI API…";
+"Use OpenAI Marin?" = "Використати голос Marin від OpenAI?";
+"When you read a selection with this AI voice, the selected text is sent to OpenAI and uses API credits. No microphone is used. You can switch back to a local voice at any time." = "Коли цей ШІ-голос озвучує виділення, текст надсилається до OpenAI і витрачає кредити API. Мікрофон не використовується. До системного голосу можна повернутися будь-коли.";
+"Use OpenAI" = "Використати OpenAI";
+"OpenAI API Key" = "Ключ OpenAI API";
+"Paste a project API key. It is stored in this Mac’s Keychain. Use Remove Key to disconnect." = "Встав ключ API проєкту. Він зберігатиметься у В’язці ключів цього Mac. Щоб від’єднати OpenAI, видали ключ.";
+"Save" = "Зберегти";
+"Remove Key" = "Видалити ключ";
+"OpenAI reading unavailable" = "Озвучення через OpenAI недоступне";
+"Chytanka is reading" = "Читанка озвучує текст";
+"Reading Speed" = "Швидкість читання";
+"100% (Normal)" = "100% (Звичайна)";
+"About Chytanka - Dev" = "Про Читанку - Dev";

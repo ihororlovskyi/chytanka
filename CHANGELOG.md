@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.0.5 - 2026-12-13
+
+- Optional OpenAI Marin voice using a user-provided API key stored in Keychain.
+  Reading sends only the selected text; it does not use the microphone.
+- Monochrome tryzub icons, a spoken shortcut hint under Read Selection, and a hover-to-stop control during playback.
+- One reading speed setting for all voices, from 75% to 130%.
+- An isolated Chytanka Dev build for local development.
+
 ## 0.0.4 - 2026-11-21
 
 ### Added

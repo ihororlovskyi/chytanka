@@ -3,27 +3,50 @@
 Tiny macOS menu bar app that reads the selected text aloud in Ukrainian.
 
 Select text in any app and press **Control-Escape**. Press it again to stop.
+Click the menu bar tryzub to open the menu. Choose **Read Selection** to hear
+how to use the shortcut. During reading, hover over Play and click Stop to
+end playback. **Right-click or Control-click** opens the menu at any time.
+Voice prompts always use a local Ukrainian voice.
+
 English words are transliterated into Ukrainian letters, so the Ukrainian
 voice reads them close to English pronunciation. The menu picks the Ukrainian
 voice (Lesya, or Lesya (Enhanced) once downloaded) and can launch the app at
-login.
+login. Under **Reading Speed**, choose one pace for both Lesya and Marin.
+It applies to the next selection; Marin’s pace changes playback locally.
 
-## Install, update, uninstall
+## Optional OpenAI voice
 
-With the install script:
+The default voices run locally. To try **OpenAI · Marin (AI)**, create a
+project API key in your OpenAI Platform organization, save it under **Voice →
+Set or Remove OpenAI API Key…**, then select **OpenAI · Marin (AI)**. The key is
+stored in the Mac's Keychain and is not shared with the app's updater.
+
+With Marin selected, reading sends the selected text (up to 3,000 characters)
+to OpenAI Realtime and uses your API credits. No microphone access is used.
+It reads the original text rather than applying the offline transliteration
+dictionary. Realtime can misread or paraphrase; use a local voice for private
+text or whenever exact reading matters. **Stop** cancels the request or
+playback. Select Lesya to switch back, or remove the key from the Voice menu.
+
+## Install
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/chytanka/main/install.sh | sh
-curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/chytanka/main/install.sh | sh -s -- update
-curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/chytanka/main/install.sh | sh -s -- uninstall
+```
+
+<details>
+<summary>Install with Bun, npx, pnpm, or Homebrew</summary>
+
+With Bun (no Node.js or `--trust` required):
+
+```sh
+bunx --bun chytanka@latest install
 ```
 
 With npx (or `pnpm dlx`):
 
 ```sh
 npx chytanka@latest install
-npx chytanka@latest update
-npx chytanka@latest uninstall
 ```
 
 With Homebrew:
@@ -32,17 +55,81 @@ With Homebrew:
 brew tap ihororlovskyi/tap
 brew trust --cask ihororlovskyi/tap/chytanka
 brew install --cask chytanka
-brew upgrade --cask chytanka
-brew uninstall --zap --cask chytanka
 ```
+
+After a Homebrew install, open the app once from `/Applications` with
+right-click → Open.
+
+</details>
+
+The app is ad-hoc signed. After installation, allow it in System Settings →
+Privacy & Security → Accessibility.
+
+## Update
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/chytanka/main/install.sh | sh -s -- update
+```
+
+<details>
+<summary>Update from the app menu or with Bun, npx, pnpm, or Homebrew</summary>
 
 When a newer release is out, the menu shows **Download and Install**: it
 updates the app the same way it was installed (Homebrew or the install script)
-and reopens it. The script and npx refuse to touch a Homebrew-managed copy.
+and reopens it.
 
-The app is ad-hoc signed. After a Homebrew install, open it once from
-`/Applications` with right-click → Open. After every install or update, allow
-it again in System Settings → Privacy & Security → Accessibility.
+With Bun:
+
+```sh
+bunx --bun chytanka@latest update
+```
+
+With npx (or `pnpm dlx`):
+
+```sh
+npx chytanka@latest update
+```
+
+With Homebrew:
+
+```sh
+brew upgrade --cask chytanka
+```
+
+</details>
+
+Use Homebrew to manage a Homebrew-installed copy. After every
+update, allow the app again in System Settings → Privacy & Security →
+Accessibility.
+
+## Uninstall
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/chytanka/main/install.sh | sh -s -- uninstall
+```
+
+<details>
+<summary>Uninstall with Bun, npx, pnpm, or Homebrew</summary>
+
+With Bun:
+
+```sh
+bunx --bun chytanka@latest uninstall
+```
+
+With npx (or `pnpm dlx`):
+
+```sh
+npx chytanka@latest uninstall
+```
+
+With Homebrew:
+
+```sh
+brew uninstall --zap --cask chytanka
+```
+
+</details>
 
 ## Requirements
 
@@ -51,6 +138,30 @@ it again in System Settings → Privacy & Security → Accessibility.
   Spoken Content → System Voice → Manage Voices. Lesya (Enhanced) sounds more
   natural.
 - Accessibility permission, used to read the selection.
+
+## Local development
+
+From the repository root:
+
+```sh
+./scripts/dev-app.sh run    # incremental build, then start Chytanka Dev
+./scripts/dev-app.sh stop   # stop this checkout's dev app only
+./scripts/dev-app.sh build  # build without launching
+```
+
+The dev app lives in `build/Chytanka Dev.app`, not `/Applications`. Quit
+the installed Chytanka once before starting the dev app so only one copy
+registers Control-Escape. Subsequent runs replace only the dev build.
+The dev app has its own Accessibility permission, settings, and Keychain
+entry. It neither resets Accessibility permissions nor runs the updater.
+Grant Accessibility to Chytanka Dev manually in System Settings.
+
+The default ad-hoc signature can still cause macOS to request permission
+again after a rebuild. If you have a persistent signing identity, use
+`CHYTANKA_DEV_SIGN_IDENTITY='your signing identity' ./scripts/dev-app.sh run`
+for every rebuild. Check that the signed builds have the same designated
+requirement (`codesign -dr - "build/Chytanka Dev.app"`) and verify permission
+retention on your Mac. Signing does not grant the initial permission.
 
 ## Build
 
