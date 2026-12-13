@@ -1,16 +1,38 @@
 import AppKit
 import Carbon.HIToolbox
+import ChytankaCore
 import OSLog
 import ServiceManagement
 
 let log = Logger(subsystem: "com.ihororlovskyi.chytanka", category: "app")
 
 @MainActor
+private func statusIcon(_ name: String, fallback: String) -> NSImage? {
+  guard let url = Bundle.main.url(forResource: name, withExtension: "svg"),
+        let image = NSImage(contentsOf: url) else {
+    return NSImage(systemSymbolName: fallback, accessibilityDescription: nil)
+  }
+  image.size = NSSize(width: 15, height: 15)
+  image.isTemplate = true
+  return image
+}
+
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+  private var isDevelopmentBuild: Bool { Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true }
+
   private static let voiceKey = "chytanka.voice"
   private static let repositoryURL = URL(string: "https://github.com/ihororlovskyi/chytanka")!
 
   private var statusItem: NSStatusItem?
+  private lazy var statusMenu = makeMenu()
+  private var hovering = false
+  private let feedback = Speaker() // Local prompts don't count as selection playback.
+  private var selectionInFlight = false
+  private var selectionCancelled = false
+  private let idleIcon = statusIcon("Tryzub", fallback: "text.bubble")
+  private let playIcon = statusIcon("Play", fallback: "play")
+  private let stopIcon = statusIcon("Stop", fallback: "stop")
   private var hotKey: HotKey?
   private let voiceMenu = NSMenu()
   private let loginItemMenuItem = NSMenuItem(title: String(localized: "Launch at Login"), action: nil, keyEquivalent: "")
@@ -19,13 +41,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let updateMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    item.button?.image = NSImage(systemSymbolName: "text.bubble", accessibilityDescription: "Chytanka")
-    item.menu = makeMenu()
+    ReadingSpeed.migrate(in: .standard,
+                         preferMarin: UserDefaults.standard.string(forKey: Self.voiceKey) == OpenAIReader.voiceID)
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusBar.system.thickness + 2)
     statusItem = item
+    if let button = item.button {
+      button.target = self
+      button.action = #selector(statusClicked(_:))
+      button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+      button.addTrackingArea(NSTrackingArea(rect: .zero,
+        options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited], owner: self, userInfo: nil))
+    }
+    speaker.onActivityChange = { [weak self] in self?.refreshReadingIcon() }
+    refreshReadingIcon()
     speaker.loadDictionary()
     updater.onChange = { [weak self] in self?.refreshUpdateItem() }
-    updater.start()
+    if !isDevelopmentBuild { updater.start() }
 
     hotKey = HotKey(keyCode: UInt32(kVK_Escape), modifiers: UInt32(controlKey)) { [weak self] in
       self?.toggleReading()
@@ -41,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func makeMenu() -> NSMenu {
     let menu = NSMenu()
 
-    let read = NSMenuItem(title: String(localized: "Read Selection"), action: #selector(readSelection), keyEquivalent: "\u{1b}")
+    let read = NSMenuItem(title: String(localized: "Read Selection"), action: #selector(explainShortcut), keyEquivalent: "\u{1b}")
     read.keyEquivalentModifierMask = .control
     read.target = self
     menu.addItem(read)
@@ -55,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let voice = NSMenuItem(title: String(localized: "Voice"), action: nil, keyEquivalent: "")
     voice.submenu = voiceMenu
     menu.addItem(voice)
+    menu.addItem(makeSpeedMenu())
 
     menu.delegate = self
 
@@ -67,9 +99,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     loginItemMenuItem.target = self
     loginItemMenuItem.action = #selector(toggleLaunchAtLogin)
-    menu.addItem(loginItemMenuItem)
+    if !isDevelopmentBuild { menu.addItem(loginItemMenuItem) }
 
-    let about = NSMenuItem(title: String(localized: "About Chytanka"), action: #selector(showAbout), keyEquivalent: "")
+    let aboutTitle = isDevelopmentBuild ? String(localized: "About Chytanka - Dev") : String(localized: "About Chytanka")
+    let about = NSMenuItem(title: aboutTitle, action: #selector(showAbout), keyEquivalent: "")
     about.target = self
     menu.addItem(about)
 
@@ -79,28 +112,117 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return menu
   }
 
+  private func makeSpeedMenu() -> NSMenuItem {
+    let root = NSMenuItem(title: String(localized: "Reading Speed"), action: nil, keyEquivalent: "")
+    let menu = NSMenu()
+    root.submenu = menu
+    let selected = ReadingSpeed.current(in: .standard)
+
+    for speed in ReadingSpeed.allCases {
+      let title = speed == .normal
+        ? String(localized: "100% (Normal)")
+        : speed.rawValue.formatted(.number) + "%"
+      let item = NSMenuItem(title: title, action: #selector(selectReadingSpeed(_:)), keyEquivalent: "")
+      item.target = self
+      item.tag = speed.rawValue
+      item.state = speed == selected ? .on : .off
+      menu.addItem(item)
+    }
+    return root
+  }
+
+  @objc private func selectReadingSpeed(_ item: NSMenuItem) {
+    guard let speed = ReadingSpeed(rawValue: item.tag) else { return }
+    speed.save(in: .standard)
+    for sibling in item.menu?.items ?? [] {
+      sibling.state = sibling === item ? .on : .off
+    }
+  }
+
+  private var isReading: Bool {
+    speaker.isSpeaking || (selectionInFlight && !selectionCancelled)
+  }
+
+  @objc private func mouseEntered(_ event: NSEvent) {
+    hovering = true
+    refreshReadingIcon()
+  }
+
+  @objc private func mouseExited(_ event: NSEvent) {
+    hovering = false
+    refreshReadingIcon()
+  }
+
+  @objc private func statusClicked(_ button: NSStatusBarButton) {
+    let event = NSApp.currentEvent
+    if !isReading || event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+      statusMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
+      if let window = button.window {
+        hovering = button.bounds.contains(button.convert(window.mouseLocationOutsideOfEventStream, from: nil))
+      }
+      refreshReadingIcon()
+      return
+    }
+
+    stopReading()
+    feedback.speak("Зупиняюсь.", voiceIdentifier: UserDefaults.standard.string(forKey: Self.voiceKey), speed: .normal)
+  }
+
+  @objc private func explainShortcut() {
+    if isReading { stopReading() }
+    feedback.speak("Виділіть текст і натисніть Контрол плюс Ескейп.",
+                   voiceIdentifier: UserDefaults.standard.string(forKey: Self.voiceKey), speed: .normal)
+  }
+
   private func toggleReading() {
-    if speaker.isSpeaking {
-      speaker.stop()
+    if isReading {
+      stopReading()
     } else {
       readSelection()
     }
   }
 
-  @objc private func readSelection() {
+  private func refreshReadingIcon() {
+    guard let button = statusItem?.button else { return }
+    let busy = isReading
+    button.image = busy ? (hovering ? stopIcon : playIcon) : idleIcon
+    button.setAccessibilityLabel(busy ? String(localized: "Chytanka is reading") : "Chytanka")
+    button.toolTip = busy ? String(localized: "Stop · Right-click for menu")
+                          : String(localized: "Open Chytanka menu")
+  }
+
+  private func readSelection() {
+    // Let the clipboard fallback finish restoring the clipboard even after Stop.
+    guard !selectionInFlight else { return }
+    feedback.stop()
     guard SelectionReader.isTrusted(prompt: false) else {
       log.error("read requested without accessibility permission")
       showAccessibilityAlert()
       return
     }
+    selectionInFlight = true
+    selectionCancelled = false
+    refreshReadingIcon()
     Task { @MainActor in
-      guard let text = await SelectionReader.selectedText() else {
+      defer {
+        selectionInFlight = false
+        refreshReadingIcon()
+      }
+      let text = await SelectionReader.selectedText()
+      guard !selectionCancelled else { return }
+      guard let text else {
         log.notice("no selected text found")
         NSSound.beep()
         return
       }
       log.notice("speaking \(text.count) characters")
-      speaker.speak(text, voiceIdentifier: UserDefaults.standard.string(forKey: Self.voiceKey))
+      let selectedVoice = UserDefaults.standard.string(forKey: Self.voiceKey)
+      let speed = ReadingSpeed.current(in: .standard)
+      if selectedVoice == OpenAIReader.voiceID {
+        speaker.speakCloud(text, speed: speed) { [weak self] error in self?.showOpenAIError(error) }
+      } else {
+        speaker.speak(text, voiceIdentifier: selectedVoice, speed: speed)
+      }
     }
   }
 
@@ -118,7 +240,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc private func stopReading() {
+    feedback.stop()
+    if selectionInFlight { selectionCancelled = true }
     speaker.stop()
+    refreshReadingIcon()
   }
 
   // Rebuilt on every open, so a voice downloaded in System Settings shows up without a restart.
@@ -131,7 +256,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let item = NSMenuItem(title: Speaker.title(of: voice), action: #selector(selectVoice(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = voice.identifier
-      item.state = voice.identifier == active?.identifier ? .on : .off
+      item.state = selected != OpenAIReader.voiceID && voice.identifier == active?.identifier ? .on : .off
       voiceMenu.addItem(item)
     }
     if voices.isEmpty {
@@ -140,11 +265,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       voiceMenu.addItem(none)
     }
 
+    voiceMenu.addItem(.separator())
+    let cloud = NSMenuItem(title: OpenAIReader.voiceTitle, action: #selector(selectVoice(_:)), keyEquivalent: "")
+    cloud.target = self
+    cloud.representedObject = OpenAIReader.voiceID
+    cloud.state = selected == OpenAIReader.voiceID ? .on : .off
+    voiceMenu.addItem(cloud)
+    let setup = NSMenuItem(title: String(localized: "Set or Remove OpenAI API Key…"), action: #selector(setOpenAIKey), keyEquivalent: "")
+    setup.target = self
+    voiceMenu.addItem(setup)
+
     refreshLoginItem()
   }
 
   @objc private func selectVoice(_ sender: NSMenuItem) {
-    UserDefaults.standard.set(sender.representedObject as? String, forKey: Self.voiceKey)
+    guard let identifier = sender.representedObject as? String else { return }
+    if identifier == OpenAIReader.voiceID,
+       UserDefaults.standard.string(forKey: Self.voiceKey) != identifier {
+      NSApp.activate(ignoringOtherApps: true)
+      let alert = NSAlert()
+      alert.messageText = String(localized: "Use OpenAI Marin?")
+      alert.informativeText = String(localized: "When you read a selection with this AI voice, the selected text is sent to OpenAI and uses API credits. No microphone is used. You can switch back to a local voice at any time.")
+      alert.addButton(withTitle: String(localized: "Use OpenAI"))
+      alert.addButton(withTitle: String(localized: "Cancel"))
+      guard alert.runModal() == .alertFirstButtonReturn else { return }
+    }
+    UserDefaults.standard.set(identifier, forKey: Self.voiceKey)
+  }
+
+  @objc private func setOpenAIKey() {
+    NSApp.activate(ignoringOtherApps: true)
+    let alert = NSAlert()
+    alert.messageText = String(localized: "OpenAI API Key")
+    alert.informativeText = String(localized: "Paste a project API key. It is stored in this Mac’s Keychain. Use Remove Key to disconnect.")
+    let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+    alert.accessoryView = field
+    alert.window.initialFirstResponder = field
+    alert.addButton(withTitle: String(localized: "Save"))
+    alert.addButton(withTitle: String(localized: "Cancel"))
+    alert.addButton(withTitle: String(localized: "Remove Key"))
+    let choice = alert.runModal()
+    let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    field.stringValue = ""
+    do {
+      if choice == .alertFirstButtonReturn, !key.isEmpty {
+        try OpenAIReader.storeKey(key)
+      } else if choice == .alertThirdButtonReturn {
+        try OpenAIReader.storeKey("")
+        if UserDefaults.standard.string(forKey: Self.voiceKey) == OpenAIReader.voiceID {
+          speaker.stop()
+          UserDefaults.standard.removeObject(forKey: Self.voiceKey)
+        }
+      }
+    } catch {
+      showOpenAIError(error)
+    }
+  }
+
+  private func showOpenAIError(_ error: Error) {
+    NSApp.activate(ignoringOtherApps: true)
+    let alert = NSAlert()
+    alert.messageText = String(localized: "OpenAI reading unavailable")
+    alert.informativeText = error.localizedDescription
+    alert.addButton(withTitle: String(localized: "OK"))
+    alert.runModal()
   }
 
   private func refreshUpdateItem() {
@@ -205,6 +389,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let font = NSFont.systemFont(ofSize: 11)
     let credits = NSMutableAttributedString(string: String(localized: "Pronunciations: CMU Pronouncing Dictionary") + "\n", attributes: [.font: font])
     credits.append(NSAttributedString(string: "GitHub", attributes: [.font: font, .link: Self.repositoryURL]))
-    NSApplication.shared.orderFrontStandardAboutPanel(options: [.applicationName: "Chytanka", .credits: credits])
+    NSApplication.shared.orderFrontStandardAboutPanel(options: [.applicationName: isDevelopmentBuild ? "Chytanka - Dev" : "Chytanka", .credits: credits])
   }
 }
