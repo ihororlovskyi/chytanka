@@ -37,3 +37,8 @@
 "Reading Speed" = "Швидкість читання";
 "100% (Normal)" = "100% (Звичайна)";
 "About Chytanka - Dev" = "Про Читанку - Dev";
+"Translate English Selections" = "Перекладати англійське виділення";
+"Translate English selections with OpenAI?" = "Перекладати англійське виділення через OpenAI?";
+"When this is on, Chytanka sends each selection it recognizes as English to OpenAI, using your API key and credits, and reads the Ukrainian translation sentence by sentence. Ukrainian and mixed text is read as is and is not sent for translation. Turn this off at any time in the menu." = "Коли переклад увімкнено, Читанка надсилає до OpenAI кожне виділення, яке розпізнає як англійське, витрачає твій ключ і кредити API та читає український переклад речення за реченням. Український і змішаний текст читається як є й на переклад не надсилається. Вимкнути переклад можна будь-коли в меню.";
+"Turn On Translation" = "Увімкнути переклад";
+"OpenAI could not translate the selection. Try again or turn off translation." = "OpenAI не зміг перекласти виділення. Спробуй ще раз або вимкни переклад.";

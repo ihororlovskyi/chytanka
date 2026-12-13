@@ -30,8 +30,20 @@ With Marin or Cedar selected, reading sends the selected text (up to 3,000 chara
 to OpenAI Realtime and uses your API credits. No microphone access is used.
 It reads the original text rather than applying the offline transliteration
 dictionary. Realtime can misread or paraphrase; use a local voice for private
-text or whenever exact reading matters. **Stop** cancels the request or
+text or whenever exact reading matters. Marin and Cedar read sentence by
+sentence: playback starts as soon as the first sentence is ready, while the
+next ones are prepared. **Stop** cancels the request or
 playback. Select Lesya to switch back, or remove the key from the Voice menu.
+
+## Optional translation from English
+
+**Translate English Selections** in the menu is off by default. When you turn
+it on, Chytanka explains that it sends each selection it recognizes as English
+to OpenAI for translation, using the same API key and your credits. It then
+reads the Ukrainian translation with the selected voice, starting with the
+first finished sentence. Ukrainian and mixed text is read as is and is never
+sent for translation; with the setting off, nothing is sent for translation.
+**Stop** cancels the translation and the reading.
 
 ## Install
 
