@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.0.6 - 2026-12-13
+
+- Added OpenAI Cedar alongside Marin and a Ukrainian README.
 
 - Optional translation of English selections into Ukrainian through OpenAI,
   off by default; Ukrainian and mixed text is never sent for translation.

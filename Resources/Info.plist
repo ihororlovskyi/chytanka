@@ -22,14 +22,12 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.0.6</string>
 	<key>CFBundleVersion</key>
-	<string>0.0.6fc1</string>
+	<string>0.0.6</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Ihor Orlovskyi</string>
-	<key>ChytankaReleaseTag</key>
-	<string>0.0.6-rc.1</string>
 </dict>
 </plist>
