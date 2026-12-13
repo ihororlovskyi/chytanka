@@ -3,14 +3,28 @@ import ChytankaCore
 
 @MainActor
 final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
+  enum Voice: Sendable {
+    case local(identifier: String?)
+    case cloud(OpenAIVoice)
+  }
+
+  private enum Prepared: Sendable {
+    case text(String)
+    case audio(Data)
+  }
+
   private let synthesizer = AVSpeechSynthesizer()
   /// Starts without pronunciations; the full dictionary arrives from `loadDictionary()`.
   private var transliterator = Transliterator(pronunciations: [:])
 
-  private var cloudTask: Task<Void, Never>?
+  private var readingTask: Task<Void, Never>?
   private var cloudPlayer: AVAudioPlayer?
   private var currentUtterance: AVSpeechUtterance?
+  /// Resumed when the sentence the reading pipeline is playing ends or is stopped.
+  private var playbackFinished: CheckedContinuation<Void, Never>?
   var onActivityChange: (() -> Void)?
+  /// Called each time a sentence or passage becomes audible.
+  var onAudioStart: (() -> Void)?
 
   override init() {
     super.init()
@@ -18,36 +32,62 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   }
 
   var isSpeaking: Bool {
-    currentUtterance != nil || cloudTask != nil || cloudPlayer != nil
+    currentUtterance != nil || readingTask != nil || cloudPlayer != nil
   }
 
-  func speakCloud(_ text: String, voice: OpenAIVoice, speed: ReadingSpeed, onError: @escaping (Error) -> Void) {
+  /// Reads `sentences` in order, preparing the next one while the current one plays.
+  func read(_ sentences: AsyncThrowingStream<String, Error>, voice: Voice, speed: ReadingSpeed,
+            onError: @escaping (Error) -> Void) {
     stop()
-    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
-    cloudTask = Task { [weak self] in
-      guard let self else { return }
+    let prepare: @Sendable (String) async throws -> Prepared
+    switch voice {
+    case .local:
+      let transliterator = transliterator
+      prepare = { .text(transliterator.transliterate(text: $0)) }
+    case .cloud(let cloud):
+      prepare = { .audio(try await OpenAIReader.audio(for: $0, voice: cloud)) }
+    }
+    readingTask = Task { [weak self] in
       do {
-        let audio = try await OpenAIReader.audio(for: trimmed, voice: voice)
-        try Task.checkCancellation()
-        let player = try AVAudioPlayer(data: audio)
-        player.delegate = self
-        if speed != .normal {
-          player.enableRate = true
-          player.rate = speed.multiplier
+        try await ReadingPipeline.run(sentences, prepare: prepare) { @MainActor [weak self] prepared in
+          try await self?.play(prepared, voice: voice, speed: speed)
         }
-        guard player.play() else { throw OpenAIReader.Failure.output }
-        self.cloudPlayer = player
-        self.cloudTask = nil
-        self.onActivityChange?()
       } catch {
-        guard !Task.isCancelled else { return }
-        self.cloudTask = nil
-        self.onActivityChange?()
-        onError(error)
+        if !Task.isCancelled { onError(error) }
       }
+      guard let self, !Task.isCancelled else { return }
+      self.readingTask = nil
+      self.onActivityChange?()
     }
     onActivityChange?()
+  }
+
+  private func play(_ prepared: Prepared, voice: Voice, speed: ReadingSpeed) async throws {
+    try Task.checkCancellation()
+    switch prepared {
+    case .text(let text):
+      guard case .local(let identifier) = voice,
+            let utterance = makeUtterance(text, voice: Self.ukrainianVoice(identifier), speed: speed) else { return }
+      await withCheckedContinuation { continuation in
+        playbackFinished = continuation
+        currentUtterance = utterance
+        synthesizer.speak(utterance)
+      }
+    case .audio(let data):
+      let player = try AVAudioPlayer(data: data)
+      player.delegate = self
+      if speed != .normal {
+        player.enableRate = true
+        player.rate = speed.multiplier
+      }
+      guard player.play() else { throw OpenAIReader.Failure.output }
+      await withCheckedContinuation { continuation in
+        playbackFinished = continuation
+        cloudPlayer = player
+        onActivityChange?()
+        onAudioStart?()
+      }
+    }
   }
 
   /// Installed Ukrainian voices, best quality first (Enhanced before the compact Lesya).
@@ -55,6 +95,11 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     AVSpeechSynthesisVoice.speechVoices()
       .filter { $0.language == "uk-UA" }
       .sorted { $0.quality.rawValue > $1.quality.rawValue }
+  }
+
+  private static func ukrainianVoice(_ identifier: String?) -> AVSpeechSynthesisVoice? {
+    let voices = ukrainianVoices()
+    return voices.first { $0.identifier == identifier } ?? voices.first
   }
 
   static func title(of voice: AVSpeechSynthesisVoice) -> String {
@@ -81,32 +126,48 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   }
 
   func stop() {
+    // Cancel first, so the pipeline sees the cancellation once its playback wait resumes.
+    readingTask?.cancel()
+    readingTask = nil
     currentUtterance = nil
     synthesizer.stopSpeaking(at: .immediate)
-    cloudTask?.cancel()
-    cloudTask = nil
     cloudPlayer?.stop()
     cloudPlayer = nil
+    finishSentence()
     onActivityChange?()
   }
 
+  /// The local voice already starts fast, so a passage without translation goes to it whole.
   func speak(_ text: String, voiceIdentifier: String?, speed: ReadingSpeed) {
     stop()
-    let voices = Self.ukrainianVoices()
-    let ukrainianVoice = voices.first { $0.identifier == voiceIdentifier } ?? voices.first
-    enqueue(transliterator.transliterate(text: text), voice: ukrainianVoice, speed: speed)
+    guard let utterance = makeUtterance(transliterator.transliterate(text: text),
+                                        voice: Self.ukrainianVoice(voiceIdentifier), speed: speed) else { return }
+    currentUtterance = utterance
+    synthesizer.speak(utterance)
+    onActivityChange?()
   }
 
-  private func enqueue(_ text: String, voice: AVSpeechSynthesisVoice?, speed: ReadingSpeed) {
+  private func makeUtterance(_ text: String, voice: AVSpeechSynthesisVoice?, speed: ReadingSpeed) -> AVSpeechUtterance? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !trimmed.isEmpty else { return }
+    guard !trimmed.isEmpty else { return nil }
     let utterance = AVSpeechUtterance(string: trimmed)
     utterance.voice = voice
     utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate,
                          max(AVSpeechUtteranceMinimumSpeechRate, AVSpeechUtteranceDefaultSpeechRate * speed.multiplier))
-    currentUtterance = utterance
-    synthesizer.speak(utterance)
-    onActivityChange?()
+    return utterance
+  }
+
+  private func finishSentence() {
+    playbackFinished?.resume()
+    playbackFinished = nil
+  }
+
+  nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+    let id = ObjectIdentifier(utterance)
+    Task { @MainActor [weak self] in
+      guard let self, let currentUtterance = self.currentUtterance, ObjectIdentifier(currentUtterance) == id else { return }
+      self.onAudioStart?()
+    }
   }
 
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
@@ -121,6 +182,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     Task { @MainActor [weak self] in
       guard let self, let currentUtterance = self.currentUtterance, ObjectIdentifier(currentUtterance) == id else { return }
       self.currentUtterance = nil
+      self.finishSentence()
       self.onActivityChange?()
     }
   }
@@ -137,6 +199,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     Task { @MainActor [weak self] in
       guard let self, let player = self.cloudPlayer, ObjectIdentifier(player) == id else { return }
       self.cloudPlayer = nil
+      self.finishSentence()
       self.onActivityChange?()
     }
   }

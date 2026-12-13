@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.6 - 2026-12-13
+
+- Added OpenAI Cedar alongside Marin and a Ukrainian README.
+
+- Optional translation of English selections into Ukrainian through OpenAI,
+  off by default; Ukrainian and mixed text is never sent for translation.
+- Marin, Cedar, and translated text are read sentence by sentence: playback
+  starts with the first ready sentence while the next ones are prepared.
+
 ## 0.0.5 - 2026-12-13
 
 - Optional OpenAI Marin voice using a user-provided API key stored in Keychain.

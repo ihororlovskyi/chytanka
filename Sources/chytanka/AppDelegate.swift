@@ -22,6 +22,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var isDevelopmentBuild: Bool { Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true }
 
   private let voicePreference = VoicePreference(in: .standard)
+  private let translationPreference = TranslationPreference(in: .standard)
+  private let translationMenuItem = NSMenuItem(title: String(localized: "Translate English Selections"), action: nil, keyEquivalent: "")
+  /// Set by Control-Escape, cleared once the first sound of that reading is logged.
+  private var readRequestedAt: ContinuousClock.Instant?
+  private var readRoute = ""
   private static let repositoryURL = URL(string: "https://github.com/ihororlovskyi/chytanka")!
 
   private var statusItem: NSStatusItem?
@@ -52,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         options: [.activeAlways, .inVisibleRect, .mouseEnteredAndExited], owner: self, userInfo: nil))
     }
     speaker.onActivityChange = { [weak self] in self?.refreshReadingIcon() }
+    speaker.onAudioStart = { [weak self] in self?.logFirstAudio() }
     refreshReadingIcon()
     speaker.loadDictionary()
     updater.onChange = { [weak self] in self?.refreshUpdateItem() }
@@ -86,6 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     voice.submenu = voiceMenu
     menu.addItem(voice)
     menu.addItem(makeSpeedMenu())
+
+    translationMenuItem.target = self
+    translationMenuItem.action = #selector(toggleTranslation)
+    menu.addItem(translationMenuItem)
 
     menu.delegate = self
 
@@ -201,6 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     selectionInFlight = true
     selectionCancelled = false
+    readRequestedAt = .now
     refreshReadingIcon()
     Task { @MainActor in
       defer {
@@ -210,18 +221,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let text = await SelectionReader.selectedText()
       guard !selectionCancelled else { return }
       guard let text else {
+        readRequestedAt = nil
         log.notice("no selected text found")
         NSSound.beep()
         return
       }
-      log.notice("speaking \(text.count) characters")
-      let speed = ReadingSpeed.current(in: .standard)
-      if let voice = voicePreference.cloudVoice {
-        speaker.speakCloud(text, voice: voice, speed: speed) { [weak self] error in self?.showOpenAIError(error) }
-      } else {
-        speaker.speak(text, voiceIdentifier: voicePreference.identifier, speed: speed)
-      }
+      speakSelection(text)
     }
+  }
+
+  private func speakSelection(_ text: String) {
+    let speed = ReadingSpeed.current(in: .standard)
+    let cloudVoice = voicePreference.cloudVoice
+    let translate = SelectionLanguage.needsTranslation(text, enabled: translationPreference.isEnabled)
+    readRoute = "\(translate ? "translated" : "original") \(cloudVoice?.rawValue ?? "local"), \(text.count) characters"
+    log.notice("reading: \(self.readRoute, privacy: .public)")
+    guard translate || cloudVoice != nil else {
+      speaker.speak(text, voiceIdentifier: voicePreference.identifier, speed: speed)
+      return
+    }
+    guard OpenAIReader.fitsLimit(text) else {
+      readRequestedAt = nil
+      showOpenAIError(OpenAIReader.Failure.tooLong)
+      return
+    }
+    let sentences = translate ? OpenAIReader.translation(of: text) : SentenceSplitter.stream(text)
+    let voice: Speaker.Voice = cloudVoice.map { .cloud($0) } ?? .local(identifier: voicePreference.identifier)
+    speaker.read(sentences, voice: voice, speed: speed) { [weak self] error in
+      self?.readRequestedAt = nil
+      self?.showOpenAIError(error)
+    }
+  }
+
+  private func logFirstAudio() {
+    guard let start = readRequestedAt else { return }
+    readRequestedAt = nil
+    let elapsed = start.duration(to: .now).components
+    let milliseconds = elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000
+    log.notice("first audio \(milliseconds, privacy: .public) ms after Control-Escape (\(self.readRoute, privacy: .public))")
+  }
+
+  @objc private func toggleTranslation() {
+    if translationPreference.isEnabled {
+      translationPreference.isEnabled = false
+      return
+    }
+    NSApp.activate(ignoringOtherApps: true)
+    let alert = NSAlert()
+    alert.messageText = String(localized: "Translate English selections with OpenAI?")
+    alert.informativeText = String(localized: "When this is on, Chytanka sends each selection it recognizes as English to OpenAI, using your API key and credits, and reads the Ukrainian translation sentence by sentence. Ukrainian and mixed text is read as is and is not sent for translation. Turn this off at any time in the menu.")
+    alert.addButton(withTitle: String(localized: "Turn On Translation"))
+    alert.addButton(withTitle: String(localized: "Cancel"))
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    translationPreference.isEnabled = true
   }
 
   private func showAccessibilityAlert() {
@@ -240,6 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc private func stopReading() {
     feedback.stop()
     if selectionInFlight { selectionCancelled = true }
+    readRequestedAt = nil
     speaker.stop()
     refreshReadingIcon()
   }
@@ -276,6 +329,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     setup.target = self
     voiceMenu.addItem(setup)
 
+    translationMenuItem.state = translationPreference.isEnabled ? .on : .off
     refreshLoginItem()
   }
 
