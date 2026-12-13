@@ -21,14 +21,14 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     currentUtterance != nil || cloudTask != nil || cloudPlayer != nil
   }
 
-  func speakCloud(_ text: String, speed: ReadingSpeed, onError: @escaping (Error) -> Void) {
+  func speakCloud(_ text: String, voice: OpenAIVoice, speed: ReadingSpeed, onError: @escaping (Error) -> Void) {
     stop()
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     cloudTask = Task { [weak self] in
       guard let self else { return }
       do {
-        let audio = try await OpenAIReader.audio(for: trimmed)
+        let audio = try await OpenAIReader.audio(for: trimmed, voice: voice)
         try Task.checkCancellation()
         let player = try AVAudioPlayer(data: audio)
         player.delegate = self

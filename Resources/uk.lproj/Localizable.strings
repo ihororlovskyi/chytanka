@@ -25,7 +25,7 @@
 "Could not reach OpenAI or finish reading. Try again or select a local voice." = "Не вдалося підключитися до OpenAI або завершити озвучення. Спробуй ще раз або вибери системний голос.";
 "OpenAI did not return complete audio." = "OpenAI не повернув повне аудіо.";
 "Set or Remove OpenAI API Key…" = "Додати або видалити ключ OpenAI API…";
-"Use OpenAI Marin?" = "Використати голос Marin від OpenAI?";
+"Use OpenAI %@?" = "Використати голос %@ від OpenAI?";
 "When you read a selection with this AI voice, the selected text is sent to OpenAI and uses API credits. No microphone is used. You can switch back to a local voice at any time." = "Коли цей ШІ-голос озвучує виділення, текст надсилається до OpenAI і витрачає кредити API. Мікрофон не використовується. До системного голосу можна повернутися будь-коли.";
 "Use OpenAI" = "Використати OpenAI";
 "OpenAI API Key" = "Ключ OpenAI API";

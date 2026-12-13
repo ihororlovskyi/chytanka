@@ -21,7 +21,7 @@ private func statusIcon(_ name: String, fallback: String) -> NSImage? {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var isDevelopmentBuild: Bool { Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true }
 
-  private static let voiceKey = "chytanka.voice"
+  private let voicePreference = VoicePreference(in: .standard)
   private static let repositoryURL = URL(string: "https://github.com/ihororlovskyi/chytanka")!
 
   private var statusItem: NSStatusItem?
@@ -41,8 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let updateMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    ReadingSpeed.migrate(in: .standard,
-                         preferMarin: UserDefaults.standard.string(forKey: Self.voiceKey) == OpenAIReader.voiceID)
+    ReadingSpeed.migrate(in: .standard, preferMarin: voicePreference.cloudVoice == .marin)
     let item = NSStatusBar.system.statusItem(withLength: NSStatusBar.system.thickness + 2)
     statusItem = item
     if let button = item.button {
@@ -165,13 +164,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     stopReading()
-    feedback.speak("Зупиняюсь.", voiceIdentifier: UserDefaults.standard.string(forKey: Self.voiceKey), speed: .normal)
+    feedback.speak("Зупиняюсь.", voiceIdentifier: voicePreference.identifier, speed: .normal)
   }
 
   @objc private func explainShortcut() {
     if isReading { stopReading() }
     feedback.speak("Виділіть текст і натисніть Контрол плюс Ескейп.",
-                   voiceIdentifier: UserDefaults.standard.string(forKey: Self.voiceKey), speed: .normal)
+                   voiceIdentifier: voicePreference.identifier, speed: .normal)
   }
 
   private func toggleReading() {
@@ -216,12 +215,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return
       }
       log.notice("speaking \(text.count) characters")
-      let selectedVoice = UserDefaults.standard.string(forKey: Self.voiceKey)
       let speed = ReadingSpeed.current(in: .standard)
-      if selectedVoice == OpenAIReader.voiceID {
-        speaker.speakCloud(text, speed: speed) { [weak self] error in self?.showOpenAIError(error) }
+      if let voice = voicePreference.cloudVoice {
+        speaker.speakCloud(text, voice: voice, speed: speed) { [weak self] error in self?.showOpenAIError(error) }
       } else {
-        speaker.speak(text, voiceIdentifier: selectedVoice, speed: speed)
+        speaker.speak(text, voiceIdentifier: voicePreference.identifier, speed: speed)
       }
     }
   }
@@ -250,13 +248,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func menuNeedsUpdate(_ menu: NSMenu) {
     voiceMenu.removeAllItems()
     let voices = Speaker.ukrainianVoices()
-    let selected = UserDefaults.standard.string(forKey: Self.voiceKey)
+    let selected = voicePreference.identifier
+    let selectedCloud = OpenAIVoice(identifier: selected)
     let active = voices.first { $0.identifier == selected } ?? voices.first
     for voice in voices {
       let item = NSMenuItem(title: Speaker.title(of: voice), action: #selector(selectVoice(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = voice.identifier
-      item.state = selected != OpenAIReader.voiceID && voice.identifier == active?.identifier ? .on : .off
+      item.state = selectedCloud == nil && voice.identifier == active?.identifier ? .on : .off
       voiceMenu.addItem(item)
     }
     if voices.isEmpty {
@@ -266,11 +265,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     voiceMenu.addItem(.separator())
-    let cloud = NSMenuItem(title: OpenAIReader.voiceTitle, action: #selector(selectVoice(_:)), keyEquivalent: "")
-    cloud.target = self
-    cloud.representedObject = OpenAIReader.voiceID
-    cloud.state = selected == OpenAIReader.voiceID ? .on : .off
-    voiceMenu.addItem(cloud)
+    for voice in OpenAIVoice.allCases {
+      let cloud = NSMenuItem(title: "OpenAI · \(voice.name) (AI)", action: #selector(selectVoice(_:)), keyEquivalent: "")
+      cloud.target = self
+      cloud.representedObject = voice.identifier
+      cloud.state = selectedCloud == voice ? .on : .off
+      voiceMenu.addItem(cloud)
+    }
     let setup = NSMenuItem(title: String(localized: "Set or Remove OpenAI API Key…"), action: #selector(setOpenAIKey), keyEquivalent: "")
     setup.target = self
     voiceMenu.addItem(setup)
@@ -280,17 +281,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   @objc private func selectVoice(_ sender: NSMenuItem) {
     guard let identifier = sender.representedObject as? String else { return }
-    if identifier == OpenAIReader.voiceID,
-       UserDefaults.standard.string(forKey: Self.voiceKey) != identifier {
+    if let voice = OpenAIVoice(identifier: identifier), voicePreference.identifier != identifier {
       NSApp.activate(ignoringOtherApps: true)
       let alert = NSAlert()
-      alert.messageText = String(localized: "Use OpenAI Marin?")
+      alert.messageText = String(format: String(localized: "Use OpenAI %@?"), voice.name)
       alert.informativeText = String(localized: "When you read a selection with this AI voice, the selected text is sent to OpenAI and uses API credits. No microphone is used. You can switch back to a local voice at any time.")
       alert.addButton(withTitle: String(localized: "Use OpenAI"))
       alert.addButton(withTitle: String(localized: "Cancel"))
       guard alert.runModal() == .alertFirstButtonReturn else { return }
     }
-    UserDefaults.standard.set(identifier, forKey: Self.voiceKey)
+    voicePreference.identifier = identifier
   }
 
   @objc private func setOpenAIKey() {
@@ -312,9 +312,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try OpenAIReader.storeKey(key)
       } else if choice == .alertThirdButtonReturn {
         try OpenAIReader.storeKey("")
-        if UserDefaults.standard.string(forKey: Self.voiceKey) == OpenAIReader.voiceID {
+        if voicePreference.cloudVoice != nil {
           speaker.stop()
-          UserDefaults.standard.removeObject(forKey: Self.voiceKey)
+          voicePreference.clearCloudSelection()
         }
       }
     } catch {

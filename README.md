@@ -11,17 +11,20 @@ Voice prompts always use a local Ukrainian voice.
 English words are transliterated into Ukrainian letters, so the Ukrainian
 voice reads them close to English pronunciation. The menu picks the Ukrainian
 voice (Lesya, or Lesya (Enhanced) once downloaded) and can launch the app at
-login. Under **Reading Speed**, choose one pace for both Lesya and Marin.
-It applies to the next selection; Marin’s pace changes playback locally.
+login. Under **Reading Speed**, choose one pace for Lesya, Marin, and Cedar.
+It applies to the next selection. Chytanka adjusts playback speed locally
+for both OpenAI voices.
 
-## Optional OpenAI voice
+## Optional OpenAI voices
 
-The default voices run locally. To try **OpenAI · Marin (AI)**, create a
-project API key in your OpenAI Platform organization, save it under **Voice →
-Set or Remove OpenAI API Key…**, then select **OpenAI · Marin (AI)**. The key is
-stored in the Mac's Keychain and is not shared with the app's updater.
+Chytanka uses a local Ukrainian voice by default. To try an OpenAI voice,
+create a project API key in your OpenAI Platform organization and save it
+under **Voice → Set or Remove OpenAI API Key…**. Then choose **OpenAI · Marin (AI)**
+or **OpenAI · Cedar (AI)** in the Voice menu. Both use the same key, stored
+in the Mac's Keychain and kept private from the app's updater. Chytanka
+remembers your choice across launches.
 
-With Marin selected, reading sends the selected text (up to 3,000 characters)
+With Marin or Cedar selected, reading sends the selected text (up to 3,000 characters)
 to OpenAI Realtime and uses your API credits. No microphone access is used.
 It reads the original text rather than applying the offline transliteration
 dictionary. Realtime can misread or paraphrase; use a local voice for private
