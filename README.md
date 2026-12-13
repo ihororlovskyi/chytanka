@@ -1,5 +1,7 @@
 # Chytanka (Читанка)
 
+[Українська](README.uk.md)
+
 Tiny macOS menu bar app that reads the selected text aloud in Ukrainian.
 
 Select text in any app and press **Control-Escape**. Press it again to stop.
