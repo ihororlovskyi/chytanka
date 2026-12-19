@@ -14,7 +14,7 @@ const usage = `Usage: chytanka <install | update | uninstall>
   update      install the latest release, if it is newer
   uninstall   remove the app, its settings, and the Accessibility grant`;
 
-const args = { install: ["install", version], update: ["update"], uninstall: ["uninstall"] }[command];
+const args = { install: ["install", `v${version}`], update: ["update"], uninstall: ["uninstall"] }[command];
 if (!args) {
   console.log(usage);
   process.exit(command === "help" || command === "--help" || command === "-h" ? 0 : 1);

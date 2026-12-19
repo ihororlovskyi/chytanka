@@ -1,0 +1,138 @@
+import XCTest
+import ChytankaCore
+
+final class AgentHookTests: XCTestCase {
+  private let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  private var adapter: URL { home.appendingPathComponent("It's Dev.app/Contents/Resources/agent-stop.py") }
+
+  override func setUpWithError() throws {
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  }
+
+  override func tearDownWithError() throws { try FileManager.default.removeItem(at: home) }
+
+  private func preview(_ agent: SummaryAgent) throws -> AgentHook {
+    try AgentHook(agent: agent, home: home, adapter: adapter)
+  }
+
+  func testExistingConfigAndRollback() throws {
+    for agent in SummaryAgent.allCases {
+      let file = try preview(agent).file
+      try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: false)
+      let legacy = agent == .claude ? #",{"type":"command","command":"python3 ~/.claude/hooks/lesya_summary.py"}"# : ""
+      let initial = Data("""
+        {"statusLine":{"command":"keep"},"hooks":{"Start":[],"Stop":[{"hooks":[{"type":"command","command":"keep"}\(legacy)]}]}}
+        """.utf8)
+      try initial.write(to: file)
+      let add = try preview(agent)
+      XCTAssertFalse(add.connected)
+      XCTAssertEqual(add.parallel, agent == .claude)
+      XCTAssertFalse(add.restoresLesya)
+      XCTAssertNil(add.before)
+      XCTAssertEqual(try Data(contentsOf: file), initial)
+      try add.apply()
+      try add.apply()
+      XCTAssertEqual(try Data(contentsOf: XCTUnwrap(add.backup)), initial)
+      let remove = try preview(agent)
+      XCTAssertTrue(remove.connected)
+      XCTAssertEqual(remove.before, add.after)
+      XCTAssertEqual(remove.promptCommand, add.promptCommand)
+      XCTAssertEqual(add.promptCommand, try XCTUnwrap(add.after) + "-prompt")
+      XCTAssertEqual(remove.after, add.before)
+      let connected = try Data(contentsOf: file)
+      if agent == .claude {
+        XCTAssertTrue(try XCTUnwrap(add.after).hasSuffix(" claude-parallel"))
+        let root = try JSONSerialization.jsonObject(with: connected) as? NSDictionary
+        let groups = try XCTUnwrap(root?["hooks"] as? NSDictionary)["Stop"] as? [NSDictionary]
+        XCTAssertEqual(groups?.count, 2)
+        let old = try JSONSerialization.jsonObject(with: initial) as? NSDictionary
+        XCTAssertEqual(groups?.first, ((old?["hooks"] as? NSDictionary)?["Stop"] as? [NSDictionary])?.first)
+      }
+      try remove.apply()
+      try remove.apply()
+      XCTAssertEqual(try Data(contentsOf: XCTUnwrap(remove.backup)), connected)
+      XCTAssertEqual(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? NSDictionary,
+                     try JSONSerialization.jsonObject(with: initial) as? NSDictionary)
+    }
+  }
+
+  func testMigrationAndDuplicateProtection() throws {
+    let plain = try preview(.claude)
+    let command = String(try XCTUnwrap(plain.after).dropLast("-summary".count))
+    let legacy = "python3 ~/.claude/hooks/lesya_summary.py"
+    try plain.apply()
+    func write(_ commands: [String]) throws {
+      let entries = commands.map { ["type": "command", "command": $0] }
+      try JSONSerialization.data(withJSONObject: ["hooks": ["Stop": [["hooks": entries]]]]).write(to: plain.file)
+    }
+    try write([command + "-lesya"])
+    let restore = try preview(.claude)
+    XCTAssertTrue(restore.restoresLesya)
+    XCTAssertEqual(restore.after, legacy)
+    try restore.apply()
+    XCTAssertTrue(try preview(.claude).parallel)
+    for mode in ["", "-lesya", "-parallel"] {
+      try write([legacy, command + mode])
+      let disconnect = try preview(.claude)
+      XCTAssertTrue(disconnect.connected)
+      XCTAssertNil(disconnect.after)
+      try disconnect.apply()
+      XCTAssertTrue(try preview(.claude).parallel)
+    }
+    for entries in [[legacy, legacy], [command, command + "-parallel"], [command + "-parallel", command + "-parallel"]] {
+      try write(entries)
+      XCTAssertThrowsError(try preview(.claude))
+    }
+  }
+
+  func testPromptHookPreservesExistingAndRejectsDuplicates() throws {
+    let add = try preview(.codex)
+    try add.apply()
+    let command = try XCTUnwrap(add.promptCommand)
+    func write(_ prompts: [String]) throws {
+      let entries = prompts.map { ["type": "command", "command": $0] }
+      let data = try JSONSerialization.data(withJSONObject: ["hooks": ["UserPromptSubmit": [["hooks": entries]]]])
+      try data.write(to: add.file)
+    }
+    try write([command, command])
+    XCTAssertThrowsError(try preview(.codex))
+    try write(["keep"])
+    let original = try JSONSerialization.jsonObject(with: Data(contentsOf: add.file)) as? NSDictionary
+    try preview(.codex).apply()
+    try preview(.codex).apply()
+    XCTAssertEqual(try JSONSerialization.jsonObject(with: Data(contentsOf: add.file)) as? NSDictionary, original)
+  }
+
+  func testDisconnectPreservesLaterChanges() throws {
+    let add = try preview(.codex)
+    try add.apply()
+    let other = ["type": "command", "command": "reader-added-later"]
+    let original = ["type": "command", "command": try XCTUnwrap(add.after)]
+    let data = try JSONSerialization.data(withJSONObject: ["hooks": ["Stop": [["hooks": [original, other]]]]])
+    try data.write(to: add.file)
+    try preview(.codex).apply()
+    let result = try JSONSerialization.jsonObject(with: Data(contentsOf: add.file)) as? NSDictionary
+    XCTAssertEqual(result, ["hooks": ["Stop": [["hooks": [other]]]]] as NSDictionary)
+  }
+
+  func testMissingFileAndConcurrentEdit() throws {
+    let add = try preview(.codex)
+    XCTAssertNil(add.backup)
+    try add.apply()
+    let remove = try preview(.codex)
+    let changed = Data("{}".utf8)
+    try changed.write(to: add.file)
+    XCTAssertThrowsError(try remove.apply())
+    XCTAssertEqual(try Data(contentsOf: add.file), changed)
+  }
+
+  func testRefuseInvalidAndCustomCommands() throws {
+    let file = try preview(.claude).file
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: false)
+    for value in ["{", #"{"hooks":false}"#, #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"custom lesya_summary.py"}]}]}}"#] {
+      try Data(value.utf8).write(to: file)
+      XCTAssertThrowsError(try preview(.claude))
+      XCTAssertEqual(try Data(contentsOf: file), Data(value.utf8))
+    }
+  }
+}
