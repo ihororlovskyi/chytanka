@@ -6,9 +6,12 @@ Tiny macOS menu bar app that reads the selected text aloud in Ukrainian.
 
 Select text in any app and press **Control-Escape**. Press it again to stop.
 Click the menu bar tryzub to open the menu. Choose **Read Selection** to hear
-how to use the shortcut. During reading, hover over Play and click Stop to
-end playback. **Right-click or Control-click** opens the menu at any time.
-Voice prompts always use a local Ukrainian voice.
+how to use the shortcut. Clicking the icon during playback opens the menu
+without interrupting speech. Choose **Stop** to stop immediately. For Marin or Cedar,
+Chytanka requests the fixed confirmation “Зупиняюся.” from OpenAI. It uses
+a local voice if that request fails or takes longer than 700 ms. Local reading
+always uses local confirmation. Starting a new reading cancels the prompt.
+The version beside **About Chytanka** belongs to the running app.
 
 English words are transliterated into Ukrainian letters, so the Ukrainian
 voice reads them close to English pronunciation. The menu picks the Ukrainian
@@ -45,108 +48,92 @@ first finished sentence. Ukrainian and mixed text is read as is and is never
 sent for translation; with the setting off, nothing is sent for translation.
 **Stop** cancels the translation and the reading.
 
+## Agent summaries
+
+Open **Agent Summaries** and choose **Manage Connection…** for Claude Code
+or Codex CLI. Review the file, the Stop and UserPromptSubmit commands and the backup path.
+Choose **Connect**, then enable reading for that agent. Both switches start
+off. Connecting and disconnecting work in the app without editing JSON.
+
+- **Claude Code** uses `~/.claude/settings.json`. Connect keeps the standard
+  Lesya Stop hook and adds Chytanka separately. Restart Claude Code.
+  Disconnect removes only Chytanka. For an older connection that replaced
+  Lesya, Disconnect restores Lesya unless it is already present.
+- **Codex CLI** uses `~/.codex/hooks.json`. Restart the CLI and review both
+  commands in [`/hooks`](https://developers.openai.com/codex/hooks/).
+  Untrusted commands are skipped. Codex Desktop and cloud sessions are unverified.
+
+Disconnect and reconnect if you add Lesya later or previously used a preview build. This also updates old commands so a missing app cannot block prompts. At each prompt,
+`UserPromptSubmit` asks the running app for that agent’s switch. A closed or
+unresponsive app counts as off. Alongside Lesya, it also checks the existing
+`LESYA_SUMMARY_ENABLED` flag without running or editing the script. It asks the
+agent for a normal answer followed by one short Ukrainian paragraph per enabled
+reader, separated by blank lines. Omit disabled readers. With both on, use this order:
+
+> Підсумок для Читанки: Перевірки пройшли.
+>
+> Підсумок для Лесі: Збірка готова.
+
+Lesya reads everything after its marker, so it must come last. Its own fallback
+may say “Готово” if enabled without a marker. Instructions guide the model and
+cannot guarantee compliance, especially with conflicting permanent instructions.
+Stop only forwards the marked Chytanka paragraph. Historical Claude Stop commands
+(`claude`, `claude-lesya`) retain the original Lesya marker until reconnected.
+
+Both integrations use the default client configuration directories and
+`/usr/bin/python3`. The adapter takes up to 600 characters from
+`last_assistant_message` without opening a transcript. **Voice** sets the
+default for manual reading and both agents. In **Agent Summaries**, open
+**Claude Code · Voice** or **Codex CLI · Voice** to choose a different voice
+for just that agent. Choose **Use default voice** to follow future changes
+to the default. If an explicitly selected local voice becomes unavailable,
+that agent stays silent until the voice returns or you choose another one.
+
+Marin and Cedar send enabled summaries to OpenAI automatically and use API
+credits. Confirm the affected sources when choosing an OpenAI voice or
+returning to an OpenAI default. A local default leaves explicit cloud
+choices in place. To keep all speech local, also reset those overrides or
+remove the API key.
+
+On upgrade from 0.0.6, confirm OpenAI again to share it with agents. Until then, reading stays local.
+If one voice was local and the other was OpenAI, Chytanka selects
+the local voice for all reading. Choose **Use OpenAI** to share the previous
+cloud voice instead. When both used the same service, the selection voice wins.
+
+**Stop** ends playback. Turning off one agent stops only that agent’s speech.
+The app skips events while closed, busy, disabled or missing a voice. Within
+60 seconds it ignores repeated Codex turn IDs or identical Claude replies
+from the same session.
+
+To remove an integration before moving or uninstalling Chytanka, choose
+**Manage Connection… → Disconnect** and restart the agent. Chytanka backs up
+existing files beside the original before saving, preserves other hooks and
+status line settings, and refuses ambiguous reader commands. Keep the hidden
+`.chytanka-*.bak` files private because they contain your previous settings.
+
 ## Install
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/chytanka/main/install.sh | sh
-```
-
-<details>
-<summary>Install with Bun, npx, pnpm, or Homebrew</summary>
-
-With Bun (no Node.js or `--trust` required):
-
-```sh
-bunx --bun chytanka@latest install
-```
-
-With npx (or `pnpm dlx`):
-
-```sh
-npx chytanka@latest install
-```
-
-With Homebrew:
+If you installed Chytanka outside Homebrew, quit it and move the previous app out of /Applications first.
 
 ```sh
 brew tap ihororlovskyi/tap
 brew trust --cask ihororlovskyi/tap/chytanka
-brew install --cask chytanka
+brew install --cask ihororlovskyi/tap/chytanka
 ```
 
-After a Homebrew install, open the app once from `/Applications` with
-right-click → Open.
-
-</details>
-
-The app is ad-hoc signed. After installation, allow it in System Settings →
-Privacy & Security → Accessibility.
+The app is ad-hoc signed. Open Chytanka from /Applications and confirm the launch in Privacy & Security if prompted. Allow Accessibility for selection reading and check this permission after updates.
 
 ## Update
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/chytanka/main/install.sh | sh -s -- update
-```
-
-<details>
-<summary>Update from the app menu or with Bun, npx, pnpm, or Homebrew</summary>
-
-When a newer release is out, the menu shows **Download and Install**: it
-updates the app the same way it was installed (Homebrew or the install script)
-and reopens it.
-
-With Bun:
-
-```sh
-bunx --bun chytanka@latest update
-```
-
-With npx (or `pnpm dlx`):
-
-```sh
-npx chytanka@latest update
-```
-
-With Homebrew:
 
 ```sh
 brew upgrade --cask chytanka
 ```
 
-</details>
-
-Use Homebrew to manage a Homebrew-installed copy. After every
-update, allow the app again in System Settings → Privacy & Security →
-Accessibility.
-
 ## Uninstall
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ihororlovskyi/chytanka/main/install.sh | sh -s -- uninstall
+brew uninstall --cask chytanka
 ```
-
-<details>
-<summary>Uninstall with Bun, npx, pnpm, or Homebrew</summary>
-
-With Bun:
-
-```sh
-bunx --bun chytanka@latest uninstall
-```
-
-With npx (or `pnpm dlx`):
-
-```sh
-npx chytanka@latest uninstall
-```
-
-With Homebrew:
-
-```sh
-brew uninstall --zap --cask chytanka
-```
-
-</details>
 
 ## Requirements
 
@@ -206,5 +193,12 @@ Pronunciations come from the
 
 ## Versioning
 
-Versions are plain `0.0.1`, `0.0.2`, ... without a `v` prefix; only the patch
-component grows.
+Increment only the patch number for each release. Keep `CFBundleShortVersionString`
+numeric (`0.0.N`). About and new Git tags use a single lowercase `v` (`v0.0.N`).
+Leave existing tags unchanged. The installer expects `Chytanka-v0.0.N.zip` for a
+`v0.0.N` tag.
+
+Run `./scripts/build-app.sh --archive` to package a signed local ZIP without
+resetting Accessibility. The build stamps `ChytankaBuildDate` in UTC. Only a
+distributor with a verified publication date should set `ChytankaDistributionDate`
+(`yyyy-MM-dd`) before signing. Otherwise About shows the build date.

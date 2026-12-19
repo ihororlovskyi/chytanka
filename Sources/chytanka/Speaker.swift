@@ -18,6 +18,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private var transliterator = Transliterator(pronunciations: [:])
 
   private var readingTask: Task<Void, Never>?
+  private(set) var activeCloudVoice: OpenAIVoice?
   private var cloudPlayer: AVAudioPlayer?
   private var currentUtterance: AVSpeechUtterance?
   /// Resumed when the sentence the reading pipeline is playing ends or is stopped.
@@ -45,6 +46,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       let transliterator = transliterator
       prepare = { .text(transliterator.transliterate(text: $0)) }
     case .cloud(let cloud):
+      activeCloudVoice = cloud
       prepare = { .audio(try await OpenAIReader.audio(for: $0, voice: cloud)) }
     }
     readingTask = Task { [weak self] in
@@ -57,9 +59,21 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       }
       guard let self, !Task.isCancelled else { return }
       self.readingTask = nil
+      self.activeCloudVoice = nil
       self.onActivityChange?()
     }
     onActivityChange?()
+  }
+
+  func playCloudAudio(_ audio: Data, speed: ReadingSpeed) throws {
+    let player = try AVAudioPlayer(data: audio)
+    player.delegate = self
+    if speed != .normal {
+      player.enableRate = true
+      player.rate = speed.multiplier
+    }
+    guard player.play() else { throw OpenAIReader.Failure.output }
+    cloudPlayer = player
   }
 
   private func play(_ prepared: Prepared, voice: Voice, speed: ReadingSpeed) async throws {
@@ -74,16 +88,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         synthesizer.speak(utterance)
       }
     case .audio(let data):
-      let player = try AVAudioPlayer(data: data)
-      player.delegate = self
-      if speed != .normal {
-        player.enableRate = true
-        player.rate = speed.multiplier
-      }
-      guard player.play() else { throw OpenAIReader.Failure.output }
+      try playCloudAudio(data, speed: speed)
       await withCheckedContinuation { continuation in
         playbackFinished = continuation
-        cloudPlayer = player
         onActivityChange?()
         onAudioStart?()
       }
@@ -129,6 +136,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     // Cancel first, so the pipeline sees the cancellation once its playback wait resumes.
     readingTask?.cancel()
     readingTask = nil
+    activeCloudVoice = nil
     currentUtterance = nil
     synthesizer.stopSpeaking(at: .immediate)
     cloudPlayer?.stop()

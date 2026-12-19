@@ -1,0 +1,107 @@
+import Darwin
+import Foundation
+
+public enum SummaryAgent: UInt8, CaseIterable {
+  case claude = 1, codex = 2
+
+  public var name: String { self == .claude ? "Claude Code" : "Codex CLI" }
+  public var argument: String { self == .claude ? "claude" : "codex" }
+}
+
+/// One main-queue consumer serializes simultaneous Stop hooks with menu actions.
+@MainActor
+public final class AgentSummaries {
+  private let defaults: UserDefaults
+  private var source: DispatchSourceRead?
+  private var recent: [Data: TimeInterval] = [:]
+
+  public init(defaults: UserDefaults) {
+    self.defaults = defaults
+  }
+
+  public subscript(agent: SummaryAgent) -> Bool {
+    get { defaults.bool(forKey: "chytanka.\(agent.argument).enabled") }
+    set { defaults.set(newValue, forKey: "chytanka.\(agent.argument).enabled") }
+  }
+
+  public func listen(home: URL, development: Bool, play: @escaping (SummaryAgent, String) -> Void) throws {
+    let directory = home.appendingPathComponent(".chytanka")
+    let path = directory.appendingPathComponent(development ? "agent-dev.sock" : "agent.sock").path
+    var address = sockaddr_un()
+    guard source == nil, path.utf8CString.count <= MemoryLayout.size(ofValue: address.sun_path) else {
+      throw POSIXError(.EINVAL)
+    }
+    if mkdir(directory.path, 0o700) != 0 && errno != EEXIST { throw POSIXError(.EACCES) }
+    var info = stat()
+    guard lstat(directory.path, &info) == 0, info.st_uid == getuid(),
+          info.st_mode & S_IFMT == S_IFDIR, info.st_mode & 0o077 == 0 else {
+      throw POSIXError(.EACCES)
+    }
+    // Hold the lock until cancellation so another instance can't unlink our socket.
+    let lock = open(path + ".lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard lock >= 0 else { throw POSIXError(.EACCES) }
+    guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+      close(lock)
+      throw POSIXError(.EADDRINUSE)
+    }
+    let fd = socket(AF_UNIX, SOCK_DGRAM, 0)
+    guard fd >= 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else {
+      if fd >= 0 { close(fd) }
+      close(lock)
+      throw POSIXError(.EIO)
+    }
+    address.sun_family = sa_family_t(AF_UNIX)
+    address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+    withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
+    if lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK { unlink(path) }
+    let bound = withUnsafePointer(to: &address) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+      }
+    }
+    guard bound == 0 else {
+      close(fd)
+      close(lock)
+      throw POSIXError(.EADDRINUSE)
+    }
+    let reader = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+    reader.setCancelHandler {
+      close(fd)
+      unlink(path)
+      close(lock)
+    }
+    reader.setEventHandler { [weak self] in
+      var bytes = [UInt8](repeating: 0, count: 2049)
+      // A one-byte request asks for this agent's live switch before a prompt.
+      var peer = sockaddr_un()
+      var size = socklen_t(MemoryLayout<sockaddr_un>.size)
+      let count = withUnsafeMutablePointer(to: &peer) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+          recvfrom(fd, &bytes, bytes.count, 0, $0, &size)
+        }
+      }
+      if count == 1, let self, let agent = SummaryAgent(rawValue: bytes[0]),
+         size > 2, size <= MemoryLayout<sockaddr_un>.size {
+        var state: UInt8 = self[agent] ? 1 : 0
+        _ = withUnsafePointer(to: peer) { ptr in
+          ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            sendto(fd, &state, 1, 0, $0, size)
+          }
+        }
+        return
+      }
+      guard let self, (34...2048).contains(count), let agent = SummaryAgent(rawValue: bytes[0]) else { return }
+      // One agent byte + SHA-256 of the session and turn + bounded UTF-8 speech.
+      let key = Data(bytes.prefix(33))
+      let now = ProcessInfo.processInfo.systemUptime
+      self.recent = self.recent.filter { now - $0.value < 60 }
+      guard self.recent.updateValue(now, forKey: key) == nil, self[agent],
+            let text = String(bytes: bytes[33..<count], encoding: .utf8), text.count <= 600 else { return }
+      play(agent, text)
+    }
+    source = reader
+    reader.resume()
+  }
+
+  deinit { source?.cancel() }
+}

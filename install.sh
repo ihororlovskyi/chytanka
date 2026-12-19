@@ -14,7 +14,7 @@ COMMAND=${1:-install}
 if [ -d /opt/homebrew/Caskroom/chytanka ] || [ -d /usr/local/Caskroom/chytanka ]; then
   echo "Chytanka is managed by Homebrew. Use:" >&2
   echo "  brew upgrade --cask chytanka" >&2
-  echo "  brew uninstall --zap --cask chytanka" >&2
+  echo "  brew uninstall --cask chytanka" >&2
   exit 1
 fi
 
@@ -24,6 +24,7 @@ installed_version() {
 
 # True when $1 is a newer dotted version than $2.
 is_newer() {
+  set -- "${1#v}" "${2#v}"
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$1" ]
 }
 
@@ -34,6 +35,11 @@ latest_version() {
 
 install_version() {
   VERSION=$1
+  # The first six releases used bare tags. Keep explicit numeric installs working.
+  case "$VERSION" in
+    0.0.[1-6]|0.0.6-rc.1) ;;
+    0.0.[0-9]*) VERSION="v$VERSION" ;;
+  esac
   TMP=$(mktemp -d)
   trap 'rm -rf "$TMP"' EXIT
 

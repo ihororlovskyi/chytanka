@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.0.7 - 2026-12-19
+
+### English
+
+- Connect Claude Code and Codex CLI separately in **Agent Summaries**. Only marked final summaries are read. Restart the clients and review both Chytanka commands in Codex CLI `/hooks` before trusting them.
+- **Voice** sets the default for selections and both agents. Each agent can use its own voice. Marin and Cedar send text to OpenAI and use API credits, including automatic summaries when enabled. Mixed local and cloud settings stay local unless you opt in.
+- Clicking the menu bar icon keeps reading. Choose **Stop** to cancel. About shows the running version and its build or confirmed release date.
+- After updating, macOS may require you to allow Chytanka again in **System Settings → Privacy & Security → Accessibility** for reading selections.
+
+### Українською
+
+- У **Висновках агентів** окремо підключіть Claude Code і Codex CLI. Читанка читає лише позначені підсумки фінальних відповідей. Перезапустіть клієнти й перевірте обидві команди Читанки в `/hooks` Codex CLI перед підтвердженням довіри.
+- Меню **Голос** задає типовий голос для виділень та обох агентів. Кожному агенту можна вибрати окремий голос. Marin і Cedar надсилають текст до OpenAI й витрачають кредити API, зокрема на автоматичні висновки. За змішаних налаштувань Читанка залишає локальний голос до вашої згоди.
+- Клік по іконці відкриває меню й зберігає читання. Для зупинки виберіть **Зупинити**. У «Про Читанку» видно поточну версію та дату збірки або підтвердженого випуску.
+- Після оновлення для читання виділеного тексту macOS може знову попросити дозвіл у **Системних параметрах → Приватність і безпека → Доступність**.
+
 ## 0.0.6 - 2026-12-13
 
 - Added OpenAI Cedar alongside Marin and a Ukrainian README.

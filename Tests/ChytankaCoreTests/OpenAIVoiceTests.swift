@@ -33,16 +33,56 @@ final class OpenAIVoiceTests: XCTestCase {
     XCTAssertEqual(preference.cloudVoice, .marin)
     ReadingSpeed.fast.save(in: defaults)
     for voice in [OpenAIVoice.cedar, .marin] {
-      preference.identifier = voice.identifier
+      preference.select(voice.identifier, for: nil) { _ in true }
       let reopened = try XCTUnwrap(UserDefaults(suiteName: name))
       XCTAssertEqual(VoicePreference(in: reopened).cloudVoice, voice)
       XCTAssertEqual(ReadingSpeed.current(in: reopened), .fast)
       preference.clearCloudSelection()
       XCTAssertNil(preference.identifier)
     }
-    preference.identifier = "local.lesya"
+    preference.select("local.lesya", for: nil) { _ in true }
     XCTAssertNil(preference.cloudVoice)
     preference.clearCloudSelection()
     XCTAssertEqual(preference.identifier, "local.lesya")
+  }
+
+  func testMixedVoiceUpgradeDefaultsToLocalAndAsksOnlyOnce() throws {
+    for manualCloud in [false, true] {
+      for local in [nil, "local.lesya"] as [String?] {
+        let name = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let cloud = OpenAIVoice.marin.identifier
+        defaults.set(manualCloud ? cloud : local, forKey: "chytanka.voice")
+        defaults.set(manualCloud ? local : cloud, forKey: "chytanka.agents.voice")
+        let voice = VoicePreference(in: defaults)
+        XCTAssertEqual(voice.migrateToSharedVoice(), .marin)
+        XCTAssertEqual(voice.identifier, local)
+        XCTAssertNil(defaults.object(forKey: "chytanka.agents.voice"))
+        XCTAssertNil(VoicePreference(in: defaults).migrateToSharedVoice())
+        XCTAssertNil(voice.cloudVoice)
+        voice.select(OpenAIVoice.cedar.identifier, for: nil) { _ in true }
+        XCTAssertNil(voice.migrateToSharedVoice())
+        XCTAssertEqual(voice.cloudVoice, .cedar)
+        voice.select("local.enhanced", for: nil) { _ in true }
+        XCTAssertNil(voice.cloudVoice)
+        XCTAssertEqual(VoicePreference(in: defaults).identifier, "local.enhanced")
+      }
+    }
+  }
+
+  func testSameRouteKeepsManualVoiceAndNoDuplicatePickerState() throws {
+    for cloud in [true, false] {
+      let name = UUID().uuidString
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+      defer { defaults.removePersistentDomain(forName: name) }
+      let manual = cloud ? OpenAIVoice.cedar.identifier : "local.compact"
+      defaults.set(manual, forKey: "chytanka.voice")
+      defaults.set(cloud ? OpenAIVoice.marin.identifier : "local.enhanced", forKey: "chytanka.agents.voice")
+      let voice = VoicePreference(in: defaults)
+      XCTAssertNil(voice.migrateToSharedVoice())
+      XCTAssertEqual(voice.identifier, manual)
+      XCTAssertNil(defaults.object(forKey: "chytanka.agents.voice"))
+    }
   }
 }
