@@ -75,6 +75,15 @@ final class AgentVoiceTests: XCTestCase {
     XCTAssertEqual(voice.summaryVoice(for: .codex) { [] }, .unavailable)
   }
 
+  func testPublic006HadOnlyManualVoiceAndRequiresNewConsent() {
+    defaults.set(marin, forKey: "chytanka.voice")
+    XCTAssertEqual(voice.migrateToSharedVoice(), .marin)
+    XCTAssertNil(voice.identifier)
+    XCTAssertEqual(route(.claude), .local("enhanced"))
+    XCTAssertEqual(route(.codex), .local("enhanced"))
+    XCTAssertNil(voice.migrateToSharedVoice())
+  }
+
   func testMixedUpgradeWithDeclinedCloudThenOneOptIn() {
     defaults.set(marin, forKey: "chytanka.voice")
     defaults.set("lesya", forKey: "chytanka.agents.voice")

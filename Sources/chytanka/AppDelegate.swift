@@ -547,7 +547,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let alert = NSAlert()
     var details = [String]()
     if upgrading {
-      details.append(String(localized: "Your previous voices differed. Chytanka has selected a local default for safety."))
+      details.append(String(localized: "The default voice now covers selections and agent summaries. Chytanka has selected a local default for safety."))
     }
     if let agent {
       alert.messageText = String(format: String(localized: "Use OpenAI %@ for %@ summaries?"), voice.name, agent.name)

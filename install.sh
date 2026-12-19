@@ -14,7 +14,7 @@ COMMAND=${1:-install}
 if [ -d /opt/homebrew/Caskroom/chytanka ] || [ -d /usr/local/Caskroom/chytanka ]; then
   echo "Chytanka is managed by Homebrew. Use:" >&2
   echo "  brew upgrade --cask chytanka" >&2
-  echo "  brew uninstall --zap --cask chytanka" >&2
+  echo "  brew uninstall --cask chytanka" >&2
   exit 1
 fi
 

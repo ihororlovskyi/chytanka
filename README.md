@@ -63,7 +63,7 @@ off. Connecting and disconnecting work in the app without editing JSON.
   commands in [`/hooks`](https://developers.openai.com/codex/hooks/).
   Untrusted commands are skipped. Codex Desktop and cloud sessions are unverified.
 
-For older Stop-only connections, disconnect and reconnect once. At each prompt,
+Disconnect and reconnect if you add Lesya later or previously used a preview build. This also updates old commands so a missing app cannot block prompts. At each prompt,
 `UserPromptSubmit` asks the running app for that agent’s switch. A closed or
 unresponsive app counts as off. Alongside Lesya, it also checks the existing
 `LESYA_SUMMARY_ENABLED` flag without running or editing the script. It asks the
@@ -95,7 +95,8 @@ returning to an OpenAI default. A local default leaves explicit cloud
 choices in place. To keep all speech local, also reset those overrides or
 remove the API key.
 
-On upgrade, if one voice was local and the other was OpenAI, Chytanka selects
+On upgrade from 0.0.6, confirm OpenAI again to share it with agents. Until then, reading stays local.
+If one voice was local and the other was OpenAI, Chytanka selects
 the local voice for all reading. Choose **Use OpenAI** to share the previous
 cloud voice instead. When both used the same service, the selection voice wins.
 

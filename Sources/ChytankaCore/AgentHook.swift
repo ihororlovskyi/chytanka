@@ -34,6 +34,8 @@ public struct AgentHook {
     let replacement = command + "-lesya"
     let alongside = command + "-parallel"
     let standalone = agent == .claude ? command + "-summary" : command
+    // Missing bundles must not let Python exit 2 and block an agent prompt.
+    let guardPrefix = "[ ! -f \(quoted) ] || "
     var hasLesya = false
     var match: (Int, Int, String)?
     for (i, group) in groups.enumerated() {
@@ -49,7 +51,8 @@ public struct AgentHook {
           continue
         }
         guard match == nil, entry.count == 2,
-              existing == command || (agent == .claude && [replacement, alongside, standalone].contains(existing)) else {
+              existing == command || existing == guardPrefix + standalone ||
+              (agent == .claude && [replacement, alongside, standalone, guardPrefix + alongside].contains(existing)) else {
           throw Failure.conflict
         }
         match = (i, j, existing)
@@ -60,7 +63,7 @@ public struct AgentHook {
     connected = match != nil
     // Only restore an old migration if Lesya has not already been restored separately.
     restoresLesya = before == replacement && !hasLesya
-    parallel = before == alongside || (match == nil && hasLesya)
+    parallel = before == alongside || before == guardPrefix + alongside || (match == nil && hasLesya)
     if let (i, j, _) = match {
       guard var entries = groups[i]["hooks"] as? [Object] else { throw Failure.invalid }
       if restoresLesya {
@@ -77,7 +80,7 @@ public struct AgentHook {
         groups[i]["hooks"] = entries
       }
     } else {
-      let next = parallel ? alongside : standalone
+      let next = guardPrefix + (parallel ? alongside : standalone)
       after = next
       groups.append(["hooks": [["type": "command", "command": next]]])
     }

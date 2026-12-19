@@ -56,9 +56,35 @@ final class AgentHookTests: XCTestCase {
     }
   }
 
+  func testMissingAppDoesNotBlockAgentAndOldCommandsRemainRemovable() throws {
+    for agent in SummaryAgent.allCases {
+      let add = try preview(agent)
+      for command in [try XCTUnwrap(add.after), try XCTUnwrap(add.promptCommand)] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", command]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+      }
+      try add.apply()
+      let original = try XCTUnwrap(add.after).components(separatedBy: " || ").last!
+      func group(_ command: String) -> [[String: [[String: String]]]] {
+        [["hooks": [["type": "command", "command": command]]]]
+      }
+      let hooks = ["Stop": group(original), "UserPromptSubmit": group(original + "-prompt")]
+      try JSONSerialization.data(withJSONObject: ["hooks": hooks]).write(to: add.file)
+      let old = try preview(agent)
+      XCTAssertEqual(old.before, original)
+      XCTAssertEqual(old.promptCommand, original + "-prompt")
+      try old.apply()
+      XCTAssertFalse(try preview(agent).connected)
+    }
+  }
+
   func testMigrationAndDuplicateProtection() throws {
     let plain = try preview(.claude)
-    let command = String(try XCTUnwrap(plain.after).dropLast("-summary".count))
+    let command = String(try XCTUnwrap(plain.after).components(separatedBy: " || ").last!.dropLast("-summary".count))
     let legacy = "python3 ~/.claude/hooks/lesya_summary.py"
     try plain.apply()
     func write(_ commands: [String]) throws {

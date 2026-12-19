@@ -64,7 +64,7 @@
 "Keep Local Voice" = "Залишити локальний голос";
 "Use default voice" = "Використовувати типовий голос";
 "Selected voice unavailable" = "Вибраний голос недоступний";
-"Your previous voices differed. Chytanka has selected a local default for safety." = "Раніше ви використовували різні голоси. Для захисту даних Читанка вибрала локальний голос як типовий.";
+"The default voice now covers selections and agent summaries. Chytanka has selected a local default for safety." = "Тепер типовий голос діє для виділень і висновків агентів. Для захисту даних Читанка вибрала локальний голос як типовий.";
 "Use OpenAI %@ for %@ summaries?" = "Використовувати OpenAI %@ для висновків %@?";
 "When enabled, %@ summaries will automatically be sent to OpenAI and use API credits." = "Коли озвучування висновків %@ увімкнено, Читанка автоматично надсилатиме їх до OpenAI й витрачатиме кредити API.";
 "Use OpenAI %@ as the default voice?" = "Використовувати OpenAI %@ як типовий голос?";
