@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Open **About Chytanka** for the version, date, GitHub and dictionary license. A menu bar checkmark shows when playback finishes. You can turn it off in the menu.
+- Підменю **Про Читанку** показує версію, дату, GitHub і ліцензію словника. Після завершення читання в рядку меню з’являється галочка. Її можна вимкнути.
+
 ## v0.0.7 - 2026-12-19
 
 ### English

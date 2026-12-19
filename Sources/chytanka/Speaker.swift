@@ -64,19 +64,21 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       prepare = { .audio(try await OpenAIReader.audio(for: $0, voice: cloud)) }
     }
     readingTask = Task { [weak self] in
+      var failure: Error?
       var finished = false
       do {
         finished = try await ReadingPipeline.run(sentences, prepare: prepare) { @MainActor [weak self] prepared in
           try await self?.play(prepared, voice: voice, speed: speed)
         }
       } catch {
-        if !Task.isCancelled { onError(error) }
+        failure = error
       }
       guard let self, !Task.isCancelled else { return }
       self.completed = finished
       self.readingTask = nil
       self.activeCloudVoice = nil
       self.onActivityChange?()
+      if let failure { onError(failure) }
     }
     onActivityChange?()
   }

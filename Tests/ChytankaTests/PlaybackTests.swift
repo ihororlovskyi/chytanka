@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import ChytankaCore
 import XCTest
@@ -47,15 +48,35 @@ final class PlaybackTests: XCTestCase {
 
 extension PlaybackTests {
   @MainActor
-  func testCheckmarkRequiresEnabledIdleSuccess() async {
-    for enabled in [false, true] {
-      for busy in [false, true] {
-        for completed in [false, true] {
-          XCTAssertEqual(AppDelegate.showCompletion(busy: busy, completed: completed, enabled: enabled),
-                         enabled && completed && !busy)
-        }
-      }
-    }
+  func testMenuToggleClearsFinishedIconAndDoesNotReviveIt() async throws {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var pending: (AVSpeechSynthesizer, AVSpeechUtterance)?
+    let speaker = Speaker { pending = ($0, $1) }
+    let app = AppDelegate(speaker: speaker, checkDefaults: defaults)
+    let button = NSButton()
+    app.bindReadingButton(button)
+    let idle = try XCTUnwrap(button.image)
+    speaker.speak("Тест.", voiceIdentifier: nil, speed: .normal)
+    let playing = try XCTUnwrap(button.image)
+    XCTAssertFalse(playing === idle)
+    let next = try XCTUnwrap(pending)
+    speaker.speechSynthesizer(next.0, didFinish: next.1)
+    let deadline = ContinuousClock.now + .seconds(2)
+    while !speaker.completed && ContinuousClock.now < deadline { await Task.yield() }
+    XCTAssertTrue(speaker.completed)
+    let check = try XCTUnwrap(button.image)
+    XCTAssertFalse(check === playing || check === idle)
+    XCTAssertEqual(button.accessibilityLabel(), String(localized: "Reading finished"))
+    let toggle = NSMenuItem()
+    app.toggleCheck(toggle)
+    XCTAssertEqual(toggle.state, .off)
+    XCTAssertTrue(button.image === idle)
+    app.toggleCheck(toggle)
+    XCTAssertEqual(toggle.state, .on)
+    XCTAssertTrue(button.image === idle)
+    XCTAssertFalse(speaker.completed)
   }
 
   @MainActor
@@ -89,12 +110,17 @@ extension PlaybackTests {
     speaker.clearCompletion()
     XCTAssertFalse(speaker.completed)
     let failed = expectation(description: "playback failed")
-    speaker.read(AsyncThrowingStream { $0.yield(" "); $0.finish() },
+    queued = expectation(description: "utterance before failure")
+    speaker.read(AsyncThrowingStream { $0.yield("Раз."); $0.yield(" "); $0.finish() },
                  voice: .local(identifier: nil), speed: .normal) { error in
+      XCTAssertFalse(speaker.isSpeaking)
       XCTAssertTrue(error is Speaker.PlaybackFailure)
       failed.fulfill()
     }
     XCTAssertFalse(speaker.completed)
+    await fulfillment(of: [queued], timeout: 2)
+    guard let next = pending else { return XCTFail("Missing first utterance") }
+    speaker.speechSynthesizer(next.0, didFinish: next.1)
     await fulfillment(of: [failed], timeout: 2)
     XCTAssertFalse(speaker.completed)
   }

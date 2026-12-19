@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let progressItem = NSMenuItem(title: String(localized: "Reading…"), action: nil, keyEquivalent: "")
 
   private var showsCheck: Bool {
-    UserDefaults.standard.object(forKey: Self.checkKey) as? Bool ?? true
+    checkDefaults.object(forKey: Self.checkKey) as? Bool ?? true
   }
 
   private var statusItem: NSStatusItem?
@@ -55,9 +55,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var summaryAvailable = false
   private var readingSummary: SummaryAgent?
   private let loginItemMenuItem = NSMenuItem(title: String(localized: "Launch at Login"), action: nil, keyEquivalent: "")
-  private let speaker = Speaker()
+  private let speaker: Speaker
+  private let checkDefaults: UserDefaults
+  private weak var readingButton: NSButton?
   private let updater = Updater()
   private let updateMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+
+  init(speaker: Speaker? = nil, checkDefaults: UserDefaults = .standard) {
+    self.speaker = speaker ?? Speaker()
+    self.checkDefaults = checkDefaults
+    super.init()
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     ReadingSpeed.migrate(in: .standard, preferMarin: voicePreference.cloudVoice == .marin)
@@ -66,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     let item = NSStatusBar.system.statusItem(withLength: NSStatusBar.system.thickness + 2)
     statusItem = item
+    bindReadingButton(item.button)
     if let button = item.button {
       button.target = self
       button.action = #selector(statusClicked(_:))
@@ -90,11 +99,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func configurePlayback(home: URL) {
-    speaker.onActivityChange = { [weak self] in
-      guard let self else { return }
-      if !self.speaker.isSpeaking { self.readingSummary = nil }
-      self.refreshReadingIcon()
-    }
     do {
       try summaries.listen(home: home, development: isDevelopmentBuild) { [weak self] agent, text in
         self?.readSummary(agent, text)
@@ -159,8 +163,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return menu
   }
 
-  @objc private func toggleCheck(_ sender: NSMenuItem) {
-    UserDefaults.standard.set(!showsCheck, forKey: Self.checkKey)
+  @objc func toggleCheck(_ sender: NSMenuItem) {
+    checkDefaults.set(!showsCheck, forKey: Self.checkKey)
+    speaker.clearCompletion()
     sender.state = showsCheck ? .on : .off
     refreshReadingIcon()
   }
@@ -230,15 +235,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
-  static func showCompletion(busy: Bool, completed: Bool, enabled: Bool) -> Bool {
-    enabled && completed && !busy
+  func bindReadingButton(_ button: NSButton?) {
+    readingButton = button
+    speaker.onActivityChange = { [weak self] in
+      guard let self else { return }
+      if !self.speaker.isSpeaking { self.readingSummary = nil }
+      self.refreshReadingIcon()
+    }
+    refreshReadingIcon()
   }
 
   private func refreshReadingIcon() {
     let busy = isReading
     progressItem.isHidden = !busy
-    guard let button = statusItem?.button else { return }
-    let done = Self.showCompletion(busy: busy, completed: speaker.completed, enabled: showsCheck)
+    guard let button = readingButton else { return }
+    let done = !busy && speaker.completed && showsCheck
     button.image = busy ? playIcon : (done ? checkIcon : idleIcon)
     let idleLabel = done ? String(localized: "Reading finished") : "Chytanka"
     button.setAccessibilityLabel(busy ? String(localized: "Chytanka is reading") : idleLabel)
@@ -387,6 +398,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     guard OpenAIReader.fitsLimit(text) else {
+      selectionInFlight = false
+      refreshReadingIcon()
       readRequestedAt = nil
       showOpenAIError(OpenAIReader.Failure.tooLong)
       return
