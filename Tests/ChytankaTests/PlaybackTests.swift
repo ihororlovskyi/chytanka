@@ -8,7 +8,7 @@ final class PlaybackTests: XCTestCase {
   @MainActor
   func testOnlyCurrentSuccessfulPassageCanComplete() async throws {
     var pending: [(AVSpeechSynthesizer, AVSpeechUtterance)] = []
-    let speaker = Speaker { pending.append(($0, $1)) }
+    let speaker = Speaker(enqueue: { pending.append(($0, $1)) })
     func start() throws -> (AVSpeechSynthesizer, AVSpeechUtterance) {
       speaker.speak("Тест.", voiceIdentifier: nil, speed: .normal)
       XCTAssertFalse(speaker.completed)
@@ -53,7 +53,7 @@ extension PlaybackTests {
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     var pending: (AVSpeechSynthesizer, AVSpeechUtterance)?
-    let speaker = Speaker { pending = ($0, $1) }
+    let speaker = Speaker(enqueue: { pending = ($0, $1) })
     let app = AppDelegate(speaker: speaker, checkDefaults: defaults)
     let button = NSButton()
     app.bindReadingButton(button)
@@ -83,10 +83,10 @@ extension PlaybackTests {
   func testPipelineWaitsForLastUtteranceAndClearsOnFailure() async {
     var queued = expectation(description: "first sentence")
     var pending: (AVSpeechSynthesizer, AVSpeechUtterance)?
-    let speaker = Speaker {
+    let speaker = Speaker(enqueue: {
       pending = ($0, $1)
       queued.fulfill()
-    }
+    })
     let finished = expectation(description: "both sentences finished")
     speaker.onActivityChange = { [weak speaker] in
       if speaker?.completed == true { finished.fulfill() }
@@ -123,5 +123,38 @@ extension PlaybackTests {
     speaker.speechSynthesizer(next.0, didFinish: next.1)
     await fulfillment(of: [failed], timeout: 2)
     XCTAssertFalse(speaker.completed)
+  }
+
+  @MainActor
+  func testUnsuccessfulAudioDelegateNeverCompletes() async throws {
+    for decodeError in [false, true] {
+      let ready = expectation(description: "silent player prepared")
+      let failed = expectation(description: "playback failed")
+      var pending: AVAudioPlayer?
+      let speaker = Speaker(audio: { _, _ in
+        OpenAIReader.wave(Data(repeating: 0, count: 2400))
+      }, startPlayer: { player in
+        pending = player
+        ready.fulfill()
+        return true // Never call play() in tests.
+      })
+      speaker.read(AsyncThrowingStream { $0.yield("Тест."); $0.finish() },
+                   voice: .cloud(.marin), speed: .normal) { error in
+        XCTAssertTrue(error is Speaker.PlaybackFailure)
+        failed.fulfill()
+      }
+      await fulfillment(of: [ready], timeout: 2)
+      let player = try XCTUnwrap(pending)
+      XCTAssertFalse(player.isPlaying)
+      XCTAssertFalse(speaker.completed)
+      if decodeError {
+        speaker.audioPlayerDecodeErrorDidOccur(player, error: nil)
+      } else {
+        speaker.audioPlayerDidFinishPlaying(player, successfully: false)
+      }
+      await fulfillment(of: [failed], timeout: 2)
+      XCTAssertFalse(speaker.isSpeaking)
+      XCTAssertFalse(speaker.completed)
+    }
   }
 }

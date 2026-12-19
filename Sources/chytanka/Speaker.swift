@@ -18,6 +18,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   }
 
   private let synthesizer = AVSpeechSynthesizer()
+  private let audio: @Sendable (String, OpenAIVoice) async throws -> Data
+  private let startPlayer: (AVAudioPlayer) -> Bool
   private let enqueue: (AVSpeechSynthesizer, AVSpeechUtterance) -> Void
   /// Starts without pronunciations; the full dictionary arrives from `loadDictionary()`.
   private var transliterator = Transliterator(pronunciations: [:])
@@ -40,7 +42,15 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   /// Called each time a sentence or passage becomes audible.
   var onAudioStart: (() -> Void)?
 
-  init(enqueue: @escaping (AVSpeechSynthesizer, AVSpeechUtterance) -> Void = { $0.speak($1) }) {
+  init(
+    audio: @escaping @Sendable (String, OpenAIVoice) async throws -> Data = {
+      try await OpenAIReader.audio(for: $0, voice: $1)
+    },
+    startPlayer: @escaping (AVAudioPlayer) -> Bool = { $0.play() },
+    enqueue: @escaping (AVSpeechSynthesizer, AVSpeechUtterance) -> Void = { $0.speak($1) }
+  ) {
+    self.audio = audio
+    self.startPlayer = startPlayer
     self.enqueue = enqueue
     super.init()
     synthesizer.delegate = self
@@ -61,7 +71,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       prepare = { .text(transliterator.transliterate(text: $0)) }
     case .cloud(let cloud):
       activeCloudVoice = cloud
-      prepare = { .audio(try await OpenAIReader.audio(for: $0, voice: cloud)) }
+      prepare = { [audio] in .audio(try await audio($0, cloud)) }
     }
     readingTask = Task { [weak self] in
       var failure: Error?
@@ -90,7 +100,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       player.enableRate = true
       player.rate = speed.multiplier
     }
-    guard player.play() else { throw PlaybackFailure() }
+    guard startPlayer(player) else { throw PlaybackFailure() }
     cloudPlayer = player
   }
 
