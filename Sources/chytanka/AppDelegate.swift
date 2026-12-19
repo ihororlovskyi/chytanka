@@ -28,7 +28,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var readRequestedAt: ContinuousClock.Instant?
   private var readRoute = ""
   private static let checkKey = "showCompletionCheckmark"
-  private let checkIcon = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+  private let checkIcon: NSImage? = {
+    let image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
+    image?.isTemplate = true
+    return image
+  }()
   private let progressItem = NSMenuItem(title: String(localized: "Reading…"), action: nil, keyEquivalent: "")
 
   private var showsCheck: Bool {
@@ -225,11 +230,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
+  static func showCompletion(busy: Bool, completed: Bool, enabled: Bool) -> Bool {
+    enabled && completed && !busy
+  }
+
   private func refreshReadingIcon() {
     let busy = isReading
     progressItem.isHidden = !busy
     guard let button = statusItem?.button else { return }
-    let done = !busy && speaker.completed && showsCheck
+    let done = Self.showCompletion(busy: busy, completed: speaker.completed, enabled: showsCheck)
     button.image = busy ? playIcon : (done ? checkIcon : idleIcon)
     let idleLabel = done ? String(localized: "Reading finished") : "Chytanka"
     button.setAccessibilityLabel(busy ? String(localized: "Chytanka is reading") : idleLabel)
@@ -582,7 +591,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func showOpenAIError(_ error: Error) {
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
-    alert.messageText = String(localized: "OpenAI reading unavailable")
+    alert.messageText = error is Speaker.PlaybackFailure
+      ? String(localized: "Reading unavailable") : String(localized: "OpenAI reading unavailable")
     alert.informativeText = error.localizedDescription
     alert.addButton(withTitle: String(localized: "OK"))
     alert.runModal()

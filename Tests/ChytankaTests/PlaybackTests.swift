@@ -44,3 +44,58 @@ final class PlaybackTests: XCTestCase {
     XCTAssertFalse(speaker.completed)
   }
 }
+
+extension PlaybackTests {
+  @MainActor
+  func testCheckmarkRequiresEnabledIdleSuccess() async {
+    for enabled in [false, true] {
+      for busy in [false, true] {
+        for completed in [false, true] {
+          XCTAssertEqual(AppDelegate.showCompletion(busy: busy, completed: completed, enabled: enabled),
+                         enabled && completed && !busy)
+        }
+      }
+    }
+  }
+
+  @MainActor
+  func testPipelineWaitsForLastUtteranceAndClearsOnFailure() async {
+    var queued = expectation(description: "first sentence")
+    var pending: (AVSpeechSynthesizer, AVSpeechUtterance)?
+    let speaker = Speaker {
+      pending = ($0, $1)
+      queued.fulfill()
+    }
+    let finished = expectation(description: "both sentences finished")
+    speaker.onActivityChange = { [weak speaker] in
+      if speaker?.completed == true { finished.fulfill() }
+    }
+    let (stream, source) = AsyncThrowingStream<String, Error>.makeStream()
+    source.yield("Раз.")
+    source.yield("Два.")
+    source.finish()
+    speaker.read(stream, voice: .local(identifier: nil), speed: .normal) { _ in XCTFail() }
+    for index in 1...2 {
+      await fulfillment(of: [queued], timeout: 2)
+      guard let next = pending else { return XCTFail("Missing utterance") }
+      pending = nil
+      if index == 1 { queued = expectation(description: "last sentence") }
+      XCTAssertFalse(speaker.completed)
+      speaker.speechSynthesizer(next.0, didFinish: next.1)
+    }
+    await fulfillment(of: [finished], timeout: 2)
+    speaker.onActivityChange = nil
+    XCTAssertTrue(speaker.completed)
+    speaker.clearCompletion()
+    XCTAssertFalse(speaker.completed)
+    let failed = expectation(description: "playback failed")
+    speaker.read(AsyncThrowingStream { $0.yield(" "); $0.finish() },
+                 voice: .local(identifier: nil), speed: .normal) { error in
+      XCTAssertTrue(error is Speaker.PlaybackFailure)
+      failed.fulfill()
+    }
+    XCTAssertFalse(speaker.completed)
+    await fulfillment(of: [failed], timeout: 2)
+    XCTAssertFalse(speaker.completed)
+  }
+}

@@ -50,6 +50,7 @@ enum AboutMenu {
       let alert = NSAlert()
       alert.messageText = sender.title
       alert.informativeText = text
+      NSApp.activate(ignoringOtherApps: true)
       alert.runModal()
     }
   }

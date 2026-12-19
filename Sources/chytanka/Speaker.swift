@@ -3,6 +3,10 @@ import ChytankaCore
 
 @MainActor
 final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
+  struct PlaybackFailure: LocalizedError {
+    var errorDescription: String? { String(localized: "Audio playback failed.") }
+  }
+
   enum Voice: Sendable {
     case local(identifier: String?)
     case cloud(OpenAIVoice)
@@ -84,7 +88,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       player.enableRate = true
       player.rate = speed.multiplier
     }
-    guard player.play() else { throw OpenAIReader.Failure.output }
+    guard player.play() else { throw PlaybackFailure() }
     cloudPlayer = player
   }
 
@@ -93,7 +97,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     switch prepared {
     case .text(let text):
       guard case .local(let identifier) = voice,
-            let utterance = makeUtterance(text, voice: Self.ukrainianVoice(identifier), speed: speed) else { throw OpenAIReader.Failure.output }
+            let utterance = makeUtterance(text, voice: Self.ukrainianVoice(identifier), speed: speed) else { throw PlaybackFailure() }
       try await withCheckedThrowingContinuation { continuation in
         playbackFinished = continuation
         currentUtterance = utterance
@@ -154,7 +158,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     synthesizer.stopSpeaking(at: .immediate)
     cloudPlayer?.stop()
     cloudPlayer = nil
-    finishSentence(success: false)
+    finishSentence(error: CancellationError())
     onActivityChange?()
   }
 
@@ -178,13 +182,13 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     return utterance
   }
 
-  private func finishSentence(success: Bool) {
+  private func finishSentence(error: Error?) {
     let continuation = playbackFinished
     playbackFinished = nil
-    if success {
-      continuation?.resume()
+    if let error {
+      continuation?.resume(throwing: error)
     } else {
-      continuation?.resume(throwing: OpenAIReader.Failure.output)
+      continuation?.resume()
     }
   }
 
@@ -208,7 +212,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       guard let self, let utterance, self.currentUtterance === utterance else { return }
       if self.readingTask == nil { self.completed = success }
       self.currentUtterance = nil
-      self.finishSentence(success: success)
+      self.finishSentence(error: success ? nil : PlaybackFailure())
       self.onActivityChange?()
     }
   }
@@ -225,7 +229,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     Task { @MainActor [weak self, weak player] in
       guard let self, let player, self.cloudPlayer === player else { return }
       self.cloudPlayer = nil
-      self.finishSentence(success: success)
+      self.finishSentence(error: success ? nil : PlaybackFailure())
       self.onActivityChange?()
     }
   }

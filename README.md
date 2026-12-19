@@ -13,7 +13,7 @@ a local voice if that request fails or takes longer than 700 ms. Local reading
 always uses local confirmation. Starting a new reading cancels the prompt.
 Open **About Chytanka** with the right arrow to see the running version,
 date, GitHub link and dictionary license. A checkmark replaces the menu bar
-icon after successful playback. Turn it off with **Show Checkmark When Finished**.
+icon after successful playback. The menu shows **Reading…** while a request is active. Turn it off with **Show Checkmark When Finished**.
 Stop, an error or a new reading clears the checkmark.
 
 English words are transliterated into Ukrainian letters, so the Ukrainian
