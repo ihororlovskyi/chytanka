@@ -14,6 +14,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   }
 
   private let synthesizer = AVSpeechSynthesizer()
+  private let enqueue: (AVSpeechSynthesizer, AVSpeechUtterance) -> Void
   /// Starts without pronunciations; the full dictionary arrives from `loadDictionary()`.
   private var transliterator = Transliterator(pronunciations: [:])
 
@@ -22,12 +23,21 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private var cloudPlayer: AVAudioPlayer?
   private var currentUtterance: AVSpeechUtterance?
   /// Resumed when the sentence the reading pipeline is playing ends or is stopped.
-  private var playbackFinished: CheckedContinuation<Void, Never>?
+  private var playbackFinished: CheckedContinuation<Void, Error>?
+  private(set) var completed = false
+
+  func clearCompletion() {
+    guard completed else { return }
+    completed = false
+    onActivityChange?()
+  }
+
   var onActivityChange: (() -> Void)?
   /// Called each time a sentence or passage becomes audible.
   var onAudioStart: (() -> Void)?
 
-  override init() {
+  init(enqueue: @escaping (AVSpeechSynthesizer, AVSpeechUtterance) -> Void = { $0.speak($1) }) {
+    self.enqueue = enqueue
     super.init()
     synthesizer.delegate = self
   }
@@ -50,14 +60,16 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       prepare = { .audio(try await OpenAIReader.audio(for: $0, voice: cloud)) }
     }
     readingTask = Task { [weak self] in
+      var finished = false
       do {
-        try await ReadingPipeline.run(sentences, prepare: prepare) { @MainActor [weak self] prepared in
+        finished = try await ReadingPipeline.run(sentences, prepare: prepare) { @MainActor [weak self] prepared in
           try await self?.play(prepared, voice: voice, speed: speed)
         }
       } catch {
         if !Task.isCancelled { onError(error) }
       }
       guard let self, !Task.isCancelled else { return }
+      self.completed = finished
       self.readingTask = nil
       self.activeCloudVoice = nil
       self.onActivityChange?()
@@ -81,15 +93,15 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     switch prepared {
     case .text(let text):
       guard case .local(let identifier) = voice,
-            let utterance = makeUtterance(text, voice: Self.ukrainianVoice(identifier), speed: speed) else { return }
-      await withCheckedContinuation { continuation in
+            let utterance = makeUtterance(text, voice: Self.ukrainianVoice(identifier), speed: speed) else { throw OpenAIReader.Failure.output }
+      try await withCheckedThrowingContinuation { continuation in
         playbackFinished = continuation
         currentUtterance = utterance
-        synthesizer.speak(utterance)
+        enqueue(synthesizer, utterance)
       }
     case .audio(let data):
       try playCloudAudio(data, speed: speed)
-      await withCheckedContinuation { continuation in
+      try await withCheckedThrowingContinuation { continuation in
         playbackFinished = continuation
         onActivityChange?()
         onAudioStart?()
@@ -134,6 +146,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
   func stop() {
     // Cancel first, so the pipeline sees the cancellation once its playback wait resumes.
+    completed = false
     readingTask?.cancel()
     readingTask = nil
     activeCloudVoice = nil
@@ -141,7 +154,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     synthesizer.stopSpeaking(at: .immediate)
     cloudPlayer?.stop()
     cloudPlayer = nil
-    finishSentence()
+    finishSentence(success: false)
     onActivityChange?()
   }
 
@@ -151,7 +164,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     guard let utterance = makeUtterance(transliterator.transliterate(text: text),
                                         voice: Self.ukrainianVoice(voiceIdentifier), speed: speed) else { return }
     currentUtterance = utterance
-    synthesizer.speak(utterance)
+    enqueue(synthesizer, utterance)
     onActivityChange?()
   }
 
@@ -165,49 +178,54 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     return utterance
   }
 
-  private func finishSentence() {
-    playbackFinished?.resume()
+  private func finishSentence(success: Bool) {
+    let continuation = playbackFinished
     playbackFinished = nil
+    if success {
+      continuation?.resume()
+    } else {
+      continuation?.resume(throwing: OpenAIReader.Failure.output)
+    }
   }
 
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
-    let id = ObjectIdentifier(utterance)
-    Task { @MainActor [weak self] in
-      guard let self, let currentUtterance = self.currentUtterance, ObjectIdentifier(currentUtterance) == id else { return }
+    Task { @MainActor [weak self, weak utterance] in
+      guard let self, let utterance, self.currentUtterance === utterance else { return }
       self.onAudioStart?()
     }
   }
 
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-    finishUtterance(id: ObjectIdentifier(utterance))
+    finishUtterance(utterance, success: true)
   }
 
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-    finishUtterance(id: ObjectIdentifier(utterance))
+    finishUtterance(utterance, success: false)
   }
 
-  private nonisolated func finishUtterance(id: ObjectIdentifier) {
-    Task { @MainActor [weak self] in
-      guard let self, let currentUtterance = self.currentUtterance, ObjectIdentifier(currentUtterance) == id else { return }
+  private nonisolated func finishUtterance(_ utterance: AVSpeechUtterance, success: Bool) {
+    Task { @MainActor [weak self, weak utterance] in
+      guard let self, let utterance, self.currentUtterance === utterance else { return }
+      if self.readingTask == nil { self.completed = success }
       self.currentUtterance = nil
-      self.finishSentence()
+      self.finishSentence(success: success)
       self.onActivityChange?()
     }
   }
 
   nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-    finishPlayback(id: ObjectIdentifier(player))
+    finishPlayback(player, success: flag)
   }
 
   nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
-    finishPlayback(id: ObjectIdentifier(player))
+    finishPlayback(player, success: false)
   }
 
-  private nonisolated func finishPlayback(id: ObjectIdentifier) {
-    Task { @MainActor [weak self] in
-      guard let self, let player = self.cloudPlayer, ObjectIdentifier(player) == id else { return }
+  private nonisolated func finishPlayback(_ player: AVAudioPlayer, success: Bool) {
+    Task { @MainActor [weak self, weak player] in
+      guard let self, let player, self.cloudPlayer === player else { return }
       self.cloudPlayer = nil
-      self.finishSentence()
+      self.finishSentence(success: success)
       self.onActivityChange?()
     }
   }

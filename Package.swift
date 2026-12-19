@@ -7,6 +7,7 @@ let package = Package(
   targets: [
     .target(name: "ChytankaCore"),
     .executableTarget(name: "chytanka", dependencies: ["ChytankaCore"]),
+    .testTarget(name: "ChytankaTests", dependencies: ["chytanka", "ChytankaCore"]),
     .testTarget(name: "ChytankaCoreTests", dependencies: ["ChytankaCore"]),
   ]
 )
