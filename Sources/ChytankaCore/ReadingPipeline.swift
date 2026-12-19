@@ -5,11 +5,13 @@ import Foundation
 /// ready yet, playback waits for it. Cancelling the calling task stops preparation and playback;
 /// results that arrive afterwards are dropped.
 public enum ReadingPipeline {
+  /// Returns true only after at least one successful playback and normal stream exhaustion.
+  @discardableResult
   public static func run<Prepared: Sendable>(
     _ sentences: AsyncThrowingStream<String, Error>,
     prepare: @escaping @Sendable (String) async throws -> Prepared,
     play: @escaping @Sendable (Prepared) async throws -> Void
-  ) async throws {
+  ) async throws -> Bool {
     let (ready, readyContinuation) = AsyncThrowingStream<Prepared, Error>.makeStream()
     let producer = Task {
       do {
@@ -24,11 +26,14 @@ public enum ReadingPipeline {
       }
     }
     defer { producer.cancel() }
-    try await withTaskCancellationHandler {
+    return try await withTaskCancellationHandler {
+      var played = false
       for try await prepared in ready {
         try Task.checkCancellation()
         try await play(prepared)
+        played = true
       }
+      return played && !Task.isCancelled
     } onCancel: {
       producer.cancel()
     }

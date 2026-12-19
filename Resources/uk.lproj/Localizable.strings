@@ -69,3 +69,9 @@
 "When enabled, %@ summaries will automatically be sent to OpenAI and use API credits." = "Коли озвучування висновків %@ увімкнено, Читанка автоматично надсилатиме їх до OpenAI й витрачатиме кредити API.";
 "Use OpenAI %@ as the default voice?" = "Використовувати OpenAI %@ як типовий голос?";
 "Selected text will be sent to OpenAI and use API credits." = "Читанка надсилатиме виділений текст до OpenAI й витрачатиме кредити API.";
+"Show Checkmark When Finished" = "Показувати галочку після завершення";
+"Reading finished" = "Читання завершено";
+"Reading…" = "Читання…";
+"GitHub" = "GitHub";
+"Reading unavailable" = "Читання недоступне";
+"Audio playback failed." = "Не вдалося відтворити звук.";

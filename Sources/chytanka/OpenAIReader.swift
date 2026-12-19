@@ -181,7 +181,7 @@ enum OpenAIReader {
     try await socket.send(.string(String(decoding: data, as: UTF8.self)))
   }
 
-  private static func wave(_ pcm: Data) -> Data {
+  static func wave(_ pcm: Data) -> Data {
     var result = Data("RIFF".utf8)
     func append<T: FixedWidthInteger>(_ value: T) {
       var littleEndian = value.littleEndian

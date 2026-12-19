@@ -11,7 +11,10 @@ without interrupting speech. Choose **Stop** to stop immediately. For Marin or C
 Chytanka requests the fixed confirmation “Зупиняюся.” from OpenAI. It uses
 a local voice if that request fails or takes longer than 700 ms. Local reading
 always uses local confirmation. Starting a new reading cancels the prompt.
-The version beside **About Chytanka** belongs to the running app.
+Open **About Chytanka** with the right arrow to see the running version,
+date, GitHub link and dictionary license. A checkmark replaces the menu bar
+icon after successful playback. The menu shows **Reading…** while a request is active. Turn it off with **Show Checkmark When Finished**.
+Stop, an error or a new reading clears the checkmark.
 
 English words are transliterated into Ukrainian letters, so the Ukrainian
 voice reads them close to English pronunciation. The menu picks the Ukrainian
