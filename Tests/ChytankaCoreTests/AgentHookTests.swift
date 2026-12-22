@@ -218,9 +218,11 @@ extension AgentHookTests {
     XCTAssertTrue(remove.connected)
     try remove.apply()
     let parent = add.file.deletingLastPathComponent()
-    try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: parent.path)
-    XCTAssertThrowsError(try preview(.pi))
-    XCTAssertThrowsError(try add.apply())
+    for permissions in [0o720, 0o777] {
+      try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: parent.path)
+      XCTAssertThrowsError(try preview(.pi))
+      XCTAssertThrowsError(try add.apply())
+    }
   }
 
   func testPiRefusesRedirectedParent() throws {

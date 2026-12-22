@@ -6,13 +6,14 @@ import { stripTypeScriptTypes } from "node:module";
 const source = readFileSync(new URL("../Resources/chytanka-pi.ts", import.meta.url), "utf8");
 const sent = [];
 let enabled = false;
+let malformed;
 const label = "Підсумок для Читанки:";
 globalThis.fakeExec = (_, args, options, callback) => ({
   stdin: {
     on() {},
     end(data) {
       if (args.at(-1) === "pi-prompt") {
-        callback(null, JSON.stringify({ hookSpecificOutput: { additionalContext: enabled ? label : 'Disabled' } }));
+        callback(null, malformed ?? JSON.stringify({ hookSpecificOutput: { additionalContext: enabled ? label : 'Disabled' } }));
       } else {
         sent.push(JSON.parse(data));
         callback(null, "");
@@ -39,6 +40,8 @@ async function run(messages, aborted = false) {
 }
 await run([marked]);
 enabled = true;
+for (malformed of ["", "{", "{}"]) await run([marked]);
+malformed = undefined;
 await run([marked], true);
 await run([marked, answer("No summary")]);
 await run([{ ...marked, role: "toolResult" }]);

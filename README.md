@@ -74,6 +74,9 @@ off. Connecting and disconnecting work in the app without editing JSON.
   With a shared or individual OpenAI voice, Pi summaries go to OpenAI for speech
   and use API credits even with local Ollama. Choose Lesya under **Pi · Voice** for local speech.
   Pi must load global extensions. A custom agent directory or `--no-extensions` skips this setup.
+  If you move the app, disconnect and reconnect Pi to refresh its adapter path.
+  If Chytanka reports a conflict, inspect `~/.pi/agent/extensions/chytanka.ts`.
+  Move a customized file outside the extensions directory for safekeeping before reconnecting.
 
 Disconnect and reconnect if you add Lesya later or previously used a preview build. This also updates old commands so a missing app cannot block prompts. For Claude Code and Codex CLI,
 `UserPromptSubmit` asks the running app for that agent’s switch. A closed or
