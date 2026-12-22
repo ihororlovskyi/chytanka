@@ -142,7 +142,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   func menuWillOpen(_ menu: NSMenu) {
-    // AppKit creates the popup window after this callback.
+    // Playback and update state can change while the menu is tracking.
+    NotificationCenter.default.addObserver(self, selector: #selector(scheduleVersionLayout(_:)),
+                                           name: NSMenu.didChangeItemNotification, object: menu)
+    scheduleVersionLayout(nil)
+  }
+
+  @objc private func scheduleVersionLayout(_ notification: Notification?) {
+    // AppKit creates or resizes the popup after updating the items.
     RunLoop.main.perform(inModes: [.eventTracking]) { [weak self] in
       MainActor.assumeIsolated { self?.positionVersion() }
     }
@@ -159,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     versionLabel.setFrameOrigin(NSPoint(x: row.maxX - 12.5 - versionLabel.frame.width,
                                         y: floor(row.midY - versionLabel.frame.height / 2)))
     versionLabel.textColor = about.isHighlighted ? .selectedMenuItemTextColor : AboutVersionLabel.hintColor
-    content.addSubview(versionLabel)
+    if versionLabel.superview !== content { content.addSubview(versionLabel) }
   }
 
   func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
@@ -167,6 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   func menuDidClose(_ menu: NSMenu) {
+    NotificationCenter.default.removeObserver(self, name: NSMenu.didChangeItemNotification, object: menu)
     versionLabel.removeFromSuperview()
   }
 
@@ -181,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       repository: URL(string: "https://github.com/ihororlovskyi/chytanka")!,
       credit: String(localized: "Lesya Pronunciations"),
       creditLink: String(localized: "Pronunciations"),
-      license: bundle.url(forResource: "cmudict-LICENSE", withExtension: nil)
+      license: bundle.url(forResource: "cmudict-LICENSE", withExtension: "txt")
     )
     NSApplication.shared.orderFrontStandardAboutPanel(options: options)
   }

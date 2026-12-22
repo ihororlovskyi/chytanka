@@ -108,7 +108,7 @@ final class Updater: NSObject {
 
   // A modeless panel keeps the status menu and playback controls available.
   private(set) lazy var panel: NSPanel = {
-    let window = NSPanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
+    let window = UpdatePanel(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
     window.title = String(localized: "Chytanka Updates")
     window.isReleasedWhenClosed = false
     window.hidesOnDeactivate = false
@@ -156,5 +156,19 @@ final class Updater: NSObject {
       message.stringValue = String(localized: "Could not verify the latest stable release. Try again later.")
     }
     if let content = window.contentView { window.setContentSize(content.fittingSize) }
+  }
+}
+
+private final class UpdatePanel: NSPanel {
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.isChytankaCloseShortcut {
+      performClose(nil)
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+
+  override func cancelOperation(_ sender: Any?) {
+    performClose(sender)
   }
 }

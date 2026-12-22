@@ -7,7 +7,7 @@ Tiny macOS menu bar app that reads the selected text aloud in Ukrainian.
 Select text in any app and press **Control-Escape**. Press it again to stop.
 Click the menu bar tryzub to open the menu. Choose **Read Selection** to hear
 how to use the shortcut. Clicking the icon during playback opens the menu
-without interrupting speech. Choose **Stop** to stop immediately. For Marin or Cedar,
+without interrupting speech. The menu shows **Reading…** while active. Choose **Stop** to stop immediately. For Marin or Cedar,
 Chytanka requests the fixed confirmation “Зупиняюся.” from OpenAI. It uses
 a local voice if that request fails or takes longer than 700 ms. Local reading
 always uses local confirmation. Starting a new reading cancels the prompt.

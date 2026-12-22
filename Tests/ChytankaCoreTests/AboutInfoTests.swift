@@ -12,7 +12,7 @@ final class AboutInfoTests: XCTestCase {
     XCTAssertEqual(AboutInfo.dateLine(info: info, locale: uk), "21 груд. 2026")
   }
 
-  func testBuildAndConfirmedDistributionHaveDistinctLabels() {
+  func testOnlyConfirmedDistributionHasReleaseLabel() {
     var info = [AboutInfo.buildDateKey: "2024-02-29"]
     XCTAssertEqual(AboutInfo.dateLine(info: info, locale: en), "29 Feb 2024")
     XCTAssertEqual(AboutInfo.dateLine(info: info, locale: uk), "29 лют. 2024")

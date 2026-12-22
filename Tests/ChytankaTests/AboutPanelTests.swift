@@ -13,7 +13,7 @@ final class AboutPanelTests: XCTestCase {
     XCTAssertTrue(item.target === delegate)
     XCTAssertTrue(delegate.responds(to: try XCTUnwrap(item.action)))
     let repository = try XCTUnwrap(URL(string: "https://github.com/ihororlovskyi/chytanka"))
-    let license = URL(fileURLWithPath: "/tmp/cmudict-LICENSE")
+    let license = URL(fileURLWithPath: "/tmp/cmudict-LICENSE.txt")
     for (language, date) in [("en", "21 Dec 2026"), ("uk", "21 груд. 2026")] {
       let word = language == "uk" ? "Вимова" : "Pronunciations"
       let credit = language == "uk" ? "Вимова для Лесі" : "Lesya Pronunciations"

@@ -8,11 +8,13 @@ final class SettingsMenuTests: XCTestCase {
   func testSettingsCloseShortcutInBothLayouts() throws {
     _ = NSApplication.shared
     let window = SettingsWindow(includeLogin: false)
-    for key in ["w", "ц"] {
-      let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+    let panel = Updater().panel
+    for key in ["w", "ц", "W", "Ц"] {
+      let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: key == key.uppercased() ? [.command, .capsLock] : .command,
         timestamp: 0, windowNumber: 0, context: nil, characters: key, charactersIgnoringModifiers: key,
         isARepeat: false, keyCode: 13))
       XCTAssertTrue(window.performKeyEquivalent(with: event))
+      XCTAssertTrue(panel.performKeyEquivalent(with: event))
     }
   }
 

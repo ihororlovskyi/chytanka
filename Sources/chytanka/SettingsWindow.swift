@@ -49,11 +49,17 @@ final class SettingsWindow: NSWindow {
 
   // This menu-bar app has no main Window menu to handle Command-W.
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-       ["w", "ц"].contains(event.charactersIgnoringModifiers?.lowercased() ?? "") {
+    if event.isChytankaCloseShortcut {
       performClose(nil)
       return true
     }
     return super.performKeyEquivalent(with: event)
+  }
+}
+
+extension NSEvent {
+  var isChytankaCloseShortcut: Bool {
+    modifierFlags.intersection([.command, .control, .option, .shift]) == .command
+      && ["w", "ц"].contains(charactersIgnoringModifiers?.lowercased() ?? "")
   }
 }
