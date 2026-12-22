@@ -55,6 +55,22 @@ final class PauseTests: XCTestCase {
   }
 
   @MainActor
+  func testDeclinedResumeKeepsUtteranceForRetry() async throws {
+    var attempts = 0, queued = 0
+    let speaker = Speaker(pauseSpeech: { _ in true },
+                          resumeSpeech: { _ in attempts += 1; return attempts == 2 },
+                          enqueue: { _, _ in queued += 1 })
+    speaker.speak("Раз.", voiceIdentifier: nil, speed: .normal)
+    speaker.pause()
+    speaker.resume()
+    XCTAssertTrue(speaker.isPaused && speaker.isSpeaking)
+    speaker.resume()
+    XCTAssertTrue(speaker.isSpeaking && !speaker.isPaused)
+    XCTAssertEqual(queued, 1)
+    speaker.stop()
+  }
+
+  @MainActor
   func testPauseBetweenTranslatedSentencesAndDiscardOnStop() async throws {
     var queue: [(AVSpeechSynthesizer, AVSpeechUtterance)] = []
     let speaker = Speaker(enqueue: { queue.append(($0, $1)) })
@@ -91,6 +107,7 @@ final class PauseTests: XCTestCase {
   func testCloudKeepsPositionAndDoesNotRefetchWhilePaused() async throws {
     _ = NSApplication.shared
     let requested = expectation(description: "one request")
+    requested.assertForOverFulfill = true
     let (responses, reply) = AsyncStream<Data>.makeStream()
     var players: [AVAudioPlayer] = []
     var paused: AVAudioPlayer?

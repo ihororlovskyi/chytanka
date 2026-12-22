@@ -50,7 +50,7 @@ final class SettingsWindow: NSWindow {
   // This menu-bar app has no main Window menu to handle Command-W.
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-       event.charactersIgnoringModifiers == "w" {
+       ["w", "ц"].contains(event.charactersIgnoringModifiers?.lowercased() ?? "") {
       performClose(nil)
       return true
     }

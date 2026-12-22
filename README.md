@@ -148,7 +148,7 @@ brew uninstall --cask chytanka
 ## Requirements
 
 - macOS 14+, Apple Silicon.
-- The Ukrainian system voice (Lesya): System Settings… → Accessibility →
+- The Ukrainian system voice (Lesya): System Settings → Accessibility →
   Spoken Content → System Voice → Manage Voices. Lesya (Enhanced) sounds more
   natural.
 - Accessibility permission, used to read the selection.

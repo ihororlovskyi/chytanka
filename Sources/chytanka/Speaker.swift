@@ -99,7 +99,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       return
     }
     if pausedSpeech, currentUtterance != nil, !resumeSpeech(synthesizer) {
-      // Keep the reading paused if the synthesizer has not acknowledged pause yet.
+      // Keep the same utterance available for another Resume or Stop.
+      log.warning("Speech synthesizer declined resume. Keeping reading paused.")
       return
     }
     releasePause()
