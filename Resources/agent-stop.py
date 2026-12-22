@@ -71,6 +71,21 @@ def instructions(mode):
   return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
 
+def inside_fence(text):
+  # True when a Markdown code block is still open at the end of the text.
+  opened = ""
+  for line in text.split("\n"):
+    match = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+    if not match:
+      continue
+    fence, rest = match.groups()
+    if not opened:
+      opened = fence
+    elif fence[0] == opened[0] and len(fence) >= len(opened) and not rest.strip():
+      opened = ""
+  return opened != ""
+
+
 def paragraph_text(reply, mode):
   paragraphs = re.split(r"\n\s*\n", reply.strip())
   label = LESYA if mode in ("claude", "claude-lesya") else CHYTANKA
@@ -82,6 +97,8 @@ def paragraph_text(reply, mode):
   if not paragraphs or not paragraphs[-1].startswith(label):
     return ""
   if reply.count(label) != 1 or reply.count("```") % 2 or "```" in paragraphs[-1]:
+    return ""
+  if "~~~" in paragraphs[-1] or inside_fence(reply[:reply.index(label)]):
     return ""
   return paragraphs[-1][len(label):]
 

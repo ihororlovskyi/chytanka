@@ -199,7 +199,8 @@ public struct AgentHook {
     guard current == original else { throw Failure.changed }
     if let original, let backup { try Self.writePrivate(original, to: backup) }
     guard let updated else {
-      guard try Self.read(file) == original, unlink(file.path) == 0 else { throw Failure.changed }
+      guard let original else { return }
+      try Self.remove(file, containing: original)
       return
     }
     let temp = parent.appendingPathComponent(".chytanka-\(UUID().uuidString).tmp")
@@ -211,6 +212,18 @@ public struct AgentHook {
     } else {
       guard rename(temp.path, file.path) == 0 else { throw Failure.unsafe }
     }
+  }
+
+  /// Moves the file aside before the last check, so an edit saved in between is put
+  /// back instead of deleted. If its place is taken again, the moved copy stays.
+  static func remove(_ file: URL, containing original: Data) throws {
+    let aside = file.deletingLastPathComponent().appendingPathComponent(".chytanka-\(UUID().uuidString).tmp")
+    guard renamex_np(file.path, aside.path, UInt32(RENAME_EXCL)) == 0 else { throw Failure.changed }
+    guard (try? read(aside)) == original else {
+      _ = renamex_np(aside.path, file.path, UInt32(RENAME_EXCL))
+      throw Failure.changed
+    }
+    guard unlink(aside.path) == 0 else { throw Failure.unsafe }
   }
 
   private static func writePrivate(_ data: Data, to file: URL) throws {

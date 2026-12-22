@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.0.10
+
+### English
+
+- Connect Pi in **Agent Summaries**, alongside Claude Code and Codex CLI. Chytanka reads only the marked final summary of a successful reply. Start a new Pi session or run `/reload` after connecting.
+- Choose from three more OpenAI voices: Coral, Sage and Ash. They work for selections and for each agent, use the same API key and spend API credits.
+- Pi summaries go to OpenAI when Pi uses an OpenAI voice, even with a local model. Chytanka asks first. Choose Lesya under **Pi · Voice** to keep speech on your Mac.
+- After upgrading, macOS may require you to re-enable Chytanka under System Settings → Privacy & Security → Accessibility.
+
+### Українською
+
+- У **Висновках агентів** тепер можна підключити Pi, як Claude Code і Codex CLI. Читанка читає лише позначений підсумок успішної фінальної відповіді. Після підключення почніть нову сесію Pi або виконайте `/reload`.
+- Додано ще три голоси OpenAI: Coral, Sage і Ash. Їх можна вибрати для виділеного тексту й окремо для кожного агента. Вони використовують той самий ключ API і витрачають кредити.
+- Якщо для Pi вибрано голос OpenAI, висновки надсилаються до OpenAI навіть із локальною моделлю. Читанка спершу запитає згоду. Щоб озвучування лишалося на вашому Mac, виберіть Лесю в **Pi · Голос**.
+- Після оновлення macOS може знову попросити дозвіл у Системних параметрах → Приватність і безпека → Доступність.
+
 ## v0.0.9
 
 ### English

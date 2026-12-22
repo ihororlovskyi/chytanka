@@ -17,6 +17,18 @@ function send(mode: string, event: object): Promise<string> {
   });
 }
 
+// True when a Markdown code block is still open at the end of the text.
+function insideFence(text: string): boolean {
+  let open = "";
+  for (const line of text.split("\n")) {
+    const [, fence, rest] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (!fence) continue;
+    if (!open) open = fence;
+    else if (fence[0] === open[0] && fence.length >= open.length && !rest.trim()) open = "";
+  }
+  return open !== "";
+}
+
 export default function chytanka(pi: ExtensionAPI) {
   let enabled = false;
   let final: AgentEndEvent["messages"][number] | undefined;
@@ -45,7 +57,8 @@ export default function chytanka(pi: ExtensionAPI) {
     const text = message.content.filter(part => part.type === "text").map(part => part.text).join("").trim();
     const paragraph = text.split(/\n\s*\n/).at(-1);
     if (!paragraph?.startsWith(label) || text.indexOf(label) !== text.lastIndexOf(label)
-        || text.split("```").length % 2 === 0 || paragraph.includes("```")) return;
+        || text.split("```").length % 2 === 0 || paragraph.includes("```")
+        || paragraph.includes("~~~") || insideFence(text.slice(0, text.indexOf(label)))) return;
     try {
       await send("pi", {
         hook_event_name: "Stop", session_id: ctx.sessionManager.getSessionId(),

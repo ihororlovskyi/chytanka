@@ -49,6 +49,9 @@ await run([{ ...marked, stopReason: "error" }]);
 await run([{ ...marked, content: [...marked.content, { type: "toolCall" }] }]);
 await run([answer(label + " Duplicate\n\n" + label + " Duplicate")]);
 await run([answer("```\n\n" + label + " Quoted")]);
+await run([answer("~~~\n\n" + label + " Quoted\n~~~")]);
+await run([answer("~~~md\ntext\n\n" + label + " Quoted")]);
+await run([answer("````\n```\n```\n\n" + label + " Quoted")]);
 assert.equal(sent.length, 0);
 await run([marked, answer("Ordinary answer\n\n" + label + " Готово.")]);
 assert.deepEqual(sent, [{ hook_event_name: "Stop", session_id: "synthetic", turn_id: "42",
