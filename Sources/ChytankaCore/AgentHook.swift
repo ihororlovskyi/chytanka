@@ -197,12 +197,12 @@ public struct AgentHook {
     let current = try Self.read(file)
     if current == updated { return }
     guard current == original else { throw Failure.changed }
-    if let original, let backup { try Self.writePrivate(original, to: backup) }
     guard let updated else {
-      guard let original else { return }
-      try Self.remove(file, containing: original)
+      guard let original, let backup else { return }
+      try Self.move(file, to: backup, containing: original)
       return
     }
+    if let original, let backup { try Self.writePrivate(original, to: backup) }
     let temp = parent.appendingPathComponent(".chytanka-\(UUID().uuidString).tmp")
     try Self.writePrivate(updated, to: temp)
     defer { unlink(temp.path) }
@@ -214,16 +214,14 @@ public struct AgentHook {
     }
   }
 
-  /// Moves the file aside before the last check, so an edit saved in between is put
-  /// back instead of deleted. If its place is taken again, the moved copy stays.
-  static func remove(_ file: URL, containing original: Data) throws {
-    let aside = file.deletingLastPathComponent().appendingPathComponent(".chytanka-\(UUID().uuidString).tmp")
-    guard renamex_np(file.path, aside.path, UInt32(RENAME_EXCL)) == 0 else { throw Failure.changed }
-    guard (try? read(aside)) == original else {
-      _ = renamex_np(aside.path, file.path, UInt32(RENAME_EXCL))
+  /// The file itself becomes the backup, so even an edit saved during the removal is
+  /// kept. A file that has changed is put back; if its place is taken, it stays in the backup.
+  static func move(_ file: URL, to backup: URL, containing original: Data) throws {
+    guard renamex_np(file.path, backup.path, UInt32(RENAME_EXCL)) == 0 else { throw Failure.changed }
+    guard (try? read(backup)) == original else {
+      _ = renamex_np(backup.path, file.path, UInt32(RENAME_EXCL))
       throw Failure.changed
     }
-    guard unlink(aside.path) == 0 else { throw Failure.unsafe }
   }
 
   private static func writePrivate(_ data: Data, to file: URL) throws {

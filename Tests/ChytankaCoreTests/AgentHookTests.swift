@@ -229,11 +229,13 @@ extension AgentHookTests {
     let directory = home.appendingPathComponent("removal")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let file = directory.appendingPathComponent("chytanka.ts")
+    let backup = directory.appendingPathComponent("backup")
     try Data("edited".utf8).write(to: file)
-    XCTAssertThrowsError(try AgentHook.remove(file, containing: Data("original".utf8)))
+    XCTAssertThrowsError(try AgentHook.move(file, to: backup, containing: Data("original".utf8)))
     XCTAssertEqual(try String(contentsOf: file), "edited")
-    try AgentHook.remove(file, containing: Data("edited".utf8))
-    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), [])
+    try AgentHook.move(file, to: backup, containing: Data("edited".utf8))
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["backup"])
+    XCTAssertEqual(try String(contentsOf: backup), "edited")
   }
 
   func testPiRefusesRedirectedParent() throws {

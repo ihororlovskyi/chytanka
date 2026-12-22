@@ -54,11 +54,12 @@ export default function chytanka(pi: ExtensionAPI) {
     enabled = false;
     if (event.aborted || message?.role !== "assistant" || message.stopReason !== "stop") return;
     if (message.content.some(part => part.type === "toolCall")) return;
-    const text = message.content.filter(part => part.type === "text").map(part => part.text).join("").trim();
+    const text = message.content.filter(part => part.type === "text").map(part => part.text).join("")
+      .replace(/\r\n?/g, "\n").trim();
     const paragraph = text.split(/\n\s*\n/).at(-1);
     if (!paragraph?.startsWith(label) || text.indexOf(label) !== text.lastIndexOf(label)
-        || text.split("```").length % 2 === 0 || paragraph.includes("```")
-        || paragraph.includes("~~~") || insideFence(text.slice(0, text.indexOf(label)))) return;
+        || paragraph.includes("```") || paragraph.includes("~~~")
+        || insideFence(text.slice(0, text.indexOf(label)))) return;
     try {
       await send("pi", {
         hook_event_name: "Stop", session_id: ctx.sessionManager.getSessionId(),

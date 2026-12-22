@@ -87,6 +87,7 @@ def inside_fence(text):
 
 
 def paragraph_text(reply, mode):
+  reply = re.sub(r"\r\n?", "\n", reply)
   paragraphs = re.split(r"\n\s*\n", reply.strip())
   label = LESYA if mode in ("claude", "claude-lesya") else CHYTANKA
   if label == CHYTANKA and LESYA in reply:
@@ -96,9 +97,9 @@ def paragraph_text(reply, mode):
     paragraphs.pop()
   if not paragraphs or not paragraphs[-1].startswith(label):
     return ""
-  if reply.count(label) != 1 or reply.count("```") % 2 or "```" in paragraphs[-1]:
+  if reply.count(label) != 1 or "```" in paragraphs[-1] or "~~~" in paragraphs[-1]:
     return ""
-  if "~~~" in paragraphs[-1] or inside_fence(reply[:reply.index(label)]):
+  if inside_fence(reply[:reply.index(label)]):
     return ""
   return paragraphs[-1][len(label):]
 
