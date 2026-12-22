@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -16,9 +17,49 @@ public struct AgentHook {
   public let restoresLesya: Bool
   public let parallel: Bool
   private let original: Data?
-  private let updated: Data
+  private let updated: Data?
+  private let piDirectories: [URL]
+
+  // Keep the ownership envelope stable across template and app-path changes.
+  // This detects edits, not authorship. Never execute the installed file to inspect it.
+  private static func piHeader(_ body: Data) -> Data {
+    let checksum = Data(SHA256.hash(data: body)).base64EncodedString()
+    return Data("// Chytanka Pi v1 sha256:\(checksum)\n".utf8)
+  }
 
   public init(agent: SummaryAgent, home: URL, adapter: URL) throws {
+    if agent == .pi {
+      let root = home.appendingPathComponent(".pi")
+      let directory = root.appendingPathComponent("agent")
+      let extensions = directory.appendingPathComponent("extensions")
+      piDirectories = [root, directory, extensions]
+      try Self.checkPiDirectories(piDirectories, create: false)
+      file = extensions.appendingPathComponent("chytanka.ts")
+      let template = adapter.deletingLastPathComponent().appendingPathComponent("chytanka-pi.ts")
+      let source = try String(contentsOf: template, encoding: .utf8)
+      let marker = #""__CHYTANKA_ADAPTER__""#
+      guard source.components(separatedBy: marker).count == 2 else { throw Failure.invalid }
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = .withoutEscapingSlashes
+      let literal = String(decoding: try encoder.encode(adapter.path), as: UTF8.self)
+      let content = Data(source.replacingOccurrences(of: marker, with: literal).utf8)
+      original = try Self.read(file)
+      if let original {
+        guard let newline = original.firstIndex(of: 10),
+              original.prefix(through: newline) == Self.piHeader(original.dropFirst(newline + 1))
+        else { throw Failure.conflict }
+      }
+      connected = original != nil
+      updated = connected ? nil : Self.piHeader(content) + content
+      backup = connected ? extensions.appendingPathComponent(".chytanka-\(UUID().uuidString).bak") : nil
+      before = connected ? file.lastPathComponent : nil
+      after = connected ? nil : adapter.path
+      promptCommand = nil
+      parallel = false
+      restoresLesya = false
+      return
+    }
+    piDirectories = []
     let path = agent == .claude ? ".claude/settings.json" : ".codex/hooks.json"
     file = home.appendingPathComponent(path)
     original = try Self.read(file)
@@ -131,7 +172,22 @@ public struct AgentHook {
     return try Data(contentsOf: file)
   }
 
+  // A Pi extension executes code. Never follow symlinks or use writable shared directories.
+  private static func checkPiDirectories(_ directories: [URL], create: Bool) throws {
+    for url in directories {
+      if create && mkdir(url.path, 0o700) != 0 && errno != EEXIST { throw Failure.unsafe }
+      var info = stat()
+      if lstat(url.path, &info) != 0 {
+        if !create && errno == ENOENT { return }
+        throw Failure.unsafe
+      }
+      guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
+            info.st_mode & 0o022 == 0 else { throw Failure.unsafe }
+    }
+  }
+
   public func apply() throws {
+    try Self.checkPiDirectories(piDirectories, create: true)
     let parent = file.deletingLastPathComponent()
     if mkdir(parent.path, 0o700) != 0 && errno != EEXIST { throw Failure.unsafe }
     let dir = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -141,12 +197,31 @@ public struct AgentHook {
     let current = try Self.read(file)
     if current == updated { return }
     guard current == original else { throw Failure.changed }
+    guard let updated else {
+      guard let original, let backup else { return }
+      try Self.move(file, to: backup, containing: original)
+      return
+    }
     if let original, let backup { try Self.writePrivate(original, to: backup) }
     let temp = parent.appendingPathComponent(".chytanka-\(UUID().uuidString).tmp")
     try Self.writePrivate(updated, to: temp)
     defer { unlink(temp.path) }
     guard try Self.read(file) == original else { throw Failure.changed }
-    guard rename(temp.path, file.path) == 0 else { throw Failure.unsafe }
+    if !piDirectories.isEmpty {
+      guard renamex_np(temp.path, file.path, UInt32(RENAME_EXCL)) == 0 else { throw Failure.changed }
+    } else {
+      guard rename(temp.path, file.path) == 0 else { throw Failure.unsafe }
+    }
+  }
+
+  /// The file itself becomes the backup, so even an edit saved during the removal is
+  /// kept. A file that has changed is put back; if its place is taken, it stays in the backup.
+  static func move(_ file: URL, to backup: URL, containing original: Data) throws {
+    guard renamex_np(file.path, backup.path, UInt32(RENAME_EXCL)) == 0 else { throw Failure.changed }
+    guard (try? read(backup)) == original else {
+      _ = renamex_np(backup.path, file.path, UInt32(RENAME_EXCL))
+      throw Failure.changed
+    }
   }
 
   private static func writePrivate(_ data: Data, to file: URL) throws {

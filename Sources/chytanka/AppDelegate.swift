@@ -318,9 +318,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
   @objc private func toggleSummaries(_ item: NSMenuItem) {
     guard let agent = item.representedObject as? SummaryAgent else { return }
-    setSummaries(agent, enabled: !summaries[agent])
+    let enable = !summaries[agent]
+    if agent == .pi, enable,
+       let voice = OpenAIVoice(identifier: voicePreference.effectiveIdentifier(for: agent)) {
+      guard confirmCloudVoice(voice, agent: agent, upgrading: false),
+            voicePreference.effectiveIdentifier(for: agent) == voice.identifier else { return }
+    }
+    setSummaries(agent, enabled: enable)
   }
 
+  private static let piCloudNotice = String(localized: "Even if Pi runs locally with Ollama, Chytanka sends the summary to OpenAI for speech and uses API credits. Choose Lesya for local speech.")
+  private static let piInstructions = String(localized: "Start a new Pi session or run /reload in Pi.")
   private static let claudeInstructions = String(localized: "Restart Claude Code. When both readers are on, put Chytanka first and Lesya last in separate paragraphs.")
 
   @objc private func manageHook(_ item: NSMenuItem) {
@@ -333,7 +341,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       let action = plan.connected ? String(localized: "Disconnect") : String(localized: "Connect")
       let preview = NSAlert()
       preview.messageText = "\(action) \(agent.name)?"
-      var details = [plan.file.path + " → hooks.Stop"]
+      var details = [plan.file.path + (agent == .pi ? " → before_agent_start / agent_settled" : " → hooks.Stop")]
+      if agent == .pi {
+        details.append(String(localized: "Pi loads this TypeScript extension in every session. It calls Chytanka’s local Python adapter."))
+        details.append(Self.piInstructions)
+      }
       if plan.restoresLesya {
         details.append(String(localized: "Restore the previous Lesya command. Its own speech setting will apply."))
       } else if plan.parallel {
@@ -353,11 +365,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         details.append(String(localized: "At each prompt the agent receives the current speech settings. Only a separate paragraph starting with Підсумок для Читанки: is read (up to 600 characters)."))
         if agent == .codex {
           details.append(String(localized: "Review both commands in /hooks before enabling Codex CLI summaries."))
-        } else {
+        } else if agent == .claude {
           details.append(Self.claudeInstructions)
         }
         if OpenAIVoice(identifier: voicePreference.effectiveIdentifier(for: agent)) != nil {
-          details.append(String(localized: "With an OpenAI voice selected, enabled summaries are sent to OpenAI and use API credits."))
+          details.append(agent == .pi ? Self.piCloudNotice :
+            String(localized: "With an OpenAI voice selected, enabled summaries are sent to OpenAI and use API credits."))
         }
       }
       preview.informativeText = details.joined(separator: "\n\n")
@@ -375,9 +388,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         if agent == .codex {
           instructions.append(String(localized: "Restart Codex CLI and review both commands in /hooks."))
         }
+      } else if agent == .pi {
+        instructions.append(String(localized: "Disconnected."))
       } else {
         instructions.append(String(localized: "Disconnected. Restart the agent to reload its hooks."))
       }
+      if agent == .pi { instructions.append(Self.piInstructions) }
       result.informativeText = instructions.joined(separator: "\n")
       result.runModal()
     } catch {
@@ -385,6 +401,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       alert.messageText = String(localized: "Hook settings could not be saved")
       if case AgentHook.Failure.conflict = error {
         alert.informativeText = String(localized: "A custom or duplicate reader needs review. No hook was changed.")
+      } else if agent == .pi {
+        alert.informativeText = String(localized: "Check the Pi extension folder and its permissions, then try again.")
       } else {
         alert.informativeText = String(localized: "Check the JSON file, permissions and concurrent edits, then try again.")
       }
@@ -500,7 +518,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     rebuildVoices(voiceMenu)
     summaryMenu.removeAllItems()
     for agent in SummaryAgent.allCases {
-      let title = agent == .claude ? String(localized: "Read Claude Code Summaries") : String(localized: "Read Codex CLI Summaries")
+      let title: String
+      switch agent {
+      case .claude: title = String(localized: "Read Claude Code Summaries")
+      case .codex: title = String(localized: "Read Codex CLI Summaries")
+      case .pi: title = String(localized: "Read Pi Summaries")
+      }
       let toggle = summaryMenu.addItem(withTitle: title, action: summaryAvailable ? #selector(toggleSummaries(_:)) : nil,
                                        keyEquivalent: "")
       toggle.target = self
@@ -515,7 +538,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                                        action: #selector(manageHook(_:)), keyEquivalent: "")
       manage.target = self
       manage.representedObject = agent
-      if agent == .claude { summaryMenu.addItem(.separator()) }
+      if agent != SummaryAgent.allCases.last { summaryMenu.addItem(.separator()) }
     }
     if !summaryAvailable {
       summaryMenu.addItem(withTitle: String(localized: "Summary playback unavailable"), action: nil, keyEquivalent: "")
@@ -593,7 +616,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
     if let agent {
       alert.messageText = String(format: String(localized: "Use OpenAI %@ for %@ summaries?"), voice.name, agent.name)
-      details.append(String(format: String(localized: "When enabled, %@ summaries will automatically be sent to OpenAI and use API credits."), agent.name))
+      if agent == .pi {
+        details.append(Self.piCloudNotice)
+      } else {
+        details.append(String(format: String(localized: "When enabled, %@ summaries will automatically be sent to OpenAI and use API credits."), agent.name))
+      }
     } else {
       alert.messageText = String(format: String(localized: "Use OpenAI %@ as the default voice?"), voice.name)
       details.append(String(localized: "Selected text will be sent to OpenAI and use API credits."))

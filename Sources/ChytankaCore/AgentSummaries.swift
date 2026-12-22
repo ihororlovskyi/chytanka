@@ -2,10 +2,10 @@ import Darwin
 import Foundation
 
 public enum SummaryAgent: UInt8, CaseIterable {
-  case claude = 1, codex = 2
+  case claude = 1, codex = 2, pi = 3
 
-  public var name: String { self == .claude ? "Claude Code" : "Codex CLI" }
-  public var argument: String { self == .claude ? "claude" : "codex" }
+  public var name: String { switch self { case .claude: "Claude Code"; case .codex: "Codex CLI"; case .pi: "Pi" } }
+  public var argument: String { switch self { case .claude: "claude"; case .codex: "codex"; case .pi: "pi" } }
 }
 
 /// One main-queue consumer serializes simultaneous Stop hooks with menu actions.

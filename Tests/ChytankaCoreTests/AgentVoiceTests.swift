@@ -22,6 +22,23 @@ final class AgentVoiceTests: XCTestCase {
     XCTAssertTrue(voice.select(id, for: agent) { _ in XCTFail("Unexpected cloud request"); return false })
   }
 
+  func testEveryVoicePersistsIndependentlyForEachAgent() {
+    local("lesya", nil)
+    for agent in SummaryAgent.allCases {
+      let other: SummaryAgent = agent == .claude ? .codex : .claude
+      for choice in OpenAIVoice.allCases {
+        XCTAssertFalse(voice.select(choice.identifier, for: agent) { _ in false })
+        XCTAssertTrue(voice.select(choice.identifier, for: agent) { $0 == choice })
+        XCTAssertEqual(voice.overrideIdentifier(for: agent), choice.identifier)
+        XCTAssertEqual(route(agent), .cloud(choice))
+        XCTAssertEqual(route(other), .local("lesya"))
+        XCTAssertEqual(voice.identifier, "lesya")
+        local(nil, agent)
+        XCTAssertEqual(route(agent), .local("lesya"))
+      }
+    }
+  }
+
   func testInheritanceAndIndependentOverridesAcrossLaunches() {
     XCTAssertEqual(route(.claude), .local("enhanced"))
     XCTAssertEqual(route(.codex), .local("enhanced"))

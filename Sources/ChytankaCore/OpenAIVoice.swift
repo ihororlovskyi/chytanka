@@ -1,6 +1,9 @@
 public enum OpenAIVoice: String, CaseIterable, Sendable {
   case marin
   case cedar
+  case coral
+  case sage
+  case ash
 
   public var identifier: String { "chytanka.openai.\(rawValue)" }
 
@@ -8,6 +11,9 @@ public enum OpenAIVoice: String, CaseIterable, Sendable {
     switch self {
     case .marin: return "Marin"
     case .cedar: return "Cedar"
+    case .coral: return "Coral"
+    case .sage: return "Sage"
+    case .ash: return "Ash"
     }
   }
 
