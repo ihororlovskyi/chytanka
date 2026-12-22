@@ -7,63 +7,45 @@ import ServiceManagement
 let log = Logger(subsystem: "com.ihororlovskyi.chytanka", category: "app")
 
 @MainActor
-private func statusIcon(_ name: String, fallback: String) -> NSImage? {
-  guard let url = Bundle.main.url(forResource: name, withExtension: "svg"),
-        let image = NSImage(contentsOf: url) else {
-    return NSImage(systemSymbolName: fallback, accessibilityDescription: nil)
-  }
-  image.size = NSSize(width: 15, height: 15)
-  image.isTemplate = true
-  return image
-}
-
-@MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
   private var isDevelopmentBuild: Bool { Bundle.main.bundleIdentifier?.hasSuffix(".dev") == true }
 
   private let voicePreference = VoicePreference(in: .standard)
-  private let translationPreference = TranslationPreference(in: .standard)
-  private let translationMenuItem = NSMenuItem(title: String(localized: "Translate English Selections"), action: nil, keyEquivalent: "")
+  private let translationPreference: TranslationPreference
   /// Set by Control-Escape, cleared once the first sound of that reading is logged.
   private var readRequestedAt: ContinuousClock.Instant?
   private var readRoute = ""
-  private static let checkKey = "showCompletionCheckmark"
-  private let checkIcon: NSImage? = {
-    let image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(pointSize: 15, weight: .medium))
-    image?.isTemplate = true
-    return image
-  }()
+  private let pauseItem = NSMenuItem(title: String(localized: "Pause"), action: nil, keyEquivalent: "")
+  private let icons = StatusIcons()
   private let progressItem = NSMenuItem(title: String(localized: "Reading…"), action: nil, keyEquivalent: "")
 
-  private var showsCheck: Bool {
-    checkDefaults.object(forKey: Self.checkKey) as? Bool ?? true
-  }
-
+  private lazy var aboutTitle = isDevelopmentBuild ? String(localized: "About Chytanka - Dev") : String(localized: "About Chytanka")
+  private lazy var about = NSMenuItem(title: aboutTitle, action: #selector(showAbout), keyEquivalent: "")
+  private let versionLabel = AboutVersionLabel(labelWithString: "")
   private var statusItem: NSStatusItem?
-  private lazy var statusMenu = makeMenu()
+  private(set) lazy var statusMenu = makeMenu()
   private let confirmation = StopConfirmation()
-  private let feedback = Speaker() // Local prompts don't count as selection playback.
+  private let feedback: Speaker // Local prompts don't count as selection playback.
   private var selectionInFlight = false
   private var selectionCancelled = false
-  private let idleIcon = statusIcon("Tryzub", fallback: "text.bubble")
-  private let playIcon = statusIcon("Play", fallback: "play")
   private var hotKey: HotKey?
   private let voiceMenu = NSMenu()
   private let summaryMenu = NSMenu()
   private let summaries = AgentSummaries(defaults: .standard)
   private var summaryAvailable = false
   private var readingSummary: SummaryAgent?
-  private let loginItemMenuItem = NSMenuItem(title: String(localized: "Launch at Login"), action: nil, keyEquivalent: "")
   private let speaker: Speaker
-  private let checkDefaults: UserDefaults
+  private let settingsDefaults: UserDefaults
   private weak var readingButton: NSButton?
-  private let updater = Updater()
-  private let updateMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+  private let updater: Updater
 
-  init(speaker: Speaker? = nil, checkDefaults: UserDefaults = .standard) {
+  init(speaker: Speaker? = nil, feedback: Speaker? = nil, updater: Updater? = nil,
+       settingsDefaults: UserDefaults = .standard) {
+    self.updater = updater ?? Updater()
     self.speaker = speaker ?? Speaker()
-    self.checkDefaults = checkDefaults
+    self.feedback = feedback ?? Speaker()
+    self.settingsDefaults = settingsDefaults
+    translationPreference = TranslationPreference(in: settingsDefaults)
     super.init()
   }
 
@@ -84,9 +66,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     configurePlayback(home: FileManager.default.homeDirectoryForCurrentUser)
     refreshReadingIcon()
     speaker.loadDictionary()
-    updater.onChange = { [weak self] in self?.refreshUpdateItem() }
-    if !isDevelopmentBuild { updater.start() }
-
     hotKey = HotKey(keyCode: UInt32(kVK_Escape), modifiers: UInt32(controlKey)) { [weak self] in
       self?.toggleReading()
     }
@@ -119,6 +98,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     read.target = self
     menu.addItem(read)
 
+    pauseItem.target = self
+    pauseItem.action = #selector(togglePause)
+    pauseItem.isHidden = !speaker.isSpeaking
+    menu.addItem(pauseItem)
+
     let stop = NSMenuItem(title: String(localized: "Stop"), action: #selector(stopFromMenu), keyEquivalent: "")
     stop.target = self
     menu.addItem(stop)
@@ -136,26 +120,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     menu.addItem(.separator())
 
-    updateMenuItem.target = self
-    updateMenuItem.action = #selector(installUpdate)
-    updateMenuItem.isHidden = true
-    menu.addItem(updateMenuItem)
+    if let version = Version.about(in: Bundle.main.infoDictionary) {
+      versionLabel.stringValue = version
+      versionLabel.font = menu.font ?? .menuFont(ofSize: 0)
+      versionLabel.setAccessibilityElement(false)
+      versionLabel.sizeToFit()
+      about.setAccessibilityLabel(aboutTitle + ", " + version)
+    }
+    about.target = self
+    menu.addItem(about)
+    menu.addItem(.separator())
 
-    menu.addItem(makeSpeedMenu())
-    translationMenuItem.target = self
-    translationMenuItem.action = #selector(toggleTranslation)
-    menu.addItem(translationMenuItem)
-
-    let check = menu.addItem(withTitle: String(localized: "Show Checkmark When Finished"),
-                             action: #selector(toggleCheck(_:)), keyEquivalent: "")
-    check.target = self
-    check.state = showsCheck ? .on : .off
-
-    loginItemMenuItem.target = self
-    loginItemMenuItem.action = #selector(toggleLaunchAtLogin)
-    if !isDevelopmentBuild { menu.addItem(loginItemMenuItem) }
-
-    menu.addItem(AboutMenu.make(development: isDevelopmentBuild))
+    let settings = menu.addItem(withTitle: String(localized: "Settings…"), action: #selector(showSettings), keyEquivalent: ",")
+    settings.target = self
+    menu.addItem(updater.item)
 
     menu.addItem(.separator())
 
@@ -163,38 +141,86 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return menu
   }
 
-  @objc func toggleCheck(_ sender: NSMenuItem) {
-    checkDefaults.set(!showsCheck, forKey: Self.checkKey)
-    speaker.clearCompletion()
-    sender.state = showsCheck ? .on : .off
-    refreshReadingIcon()
+  func menuWillOpen(_ menu: NSMenu) {
+    // AppKit creates the popup window after this callback.
+    RunLoop.main.perform(inModes: [.eventTracking]) { [weak self] in
+      MainActor.assumeIsolated { self?.positionVersion() }
+    }
   }
 
-  private func makeSpeedMenu() -> NSMenuItem {
-    let root = NSMenuItem(title: String(localized: "Reading Speed"), action: nil, keyEquivalent: "")
-    let menu = NSMenu()
-    root.submenu = menu
-    let selected = ReadingSpeed.current(in: .standard)
-
-    for speed in ReadingSpeed.allCases {
-      let title = speed == .normal
-        ? String(localized: "100% (Normal)")
-        : speed.rawValue.formatted(.number) + "%"
-      let item = NSMenuItem(title: title, action: #selector(selectReadingSpeed(_:)), keyEquivalent: "")
-      item.target = self
-      item.tag = speed.rawValue
-      item.state = speed == selected ? .on : .off
-      menu.addItem(item)
-    }
-    return root
+  private func positionVersion() {
+    let frame = about.accessibilityFrame()
+    guard !versionLabel.stringValue.isEmpty, !frame.isEmpty,
+          let window = NSApp.windows.first(where: {
+            $0.isVisible && $0.level == .popUpMenu && $0.frame.contains(frame)
+          }), let content = window.contentView else { return }
+    let row = content.convert(window.convertFromScreen(frame), from: nil)
+    // Include NSTextField's own inset in the native shortcut margin.
+    versionLabel.setFrameOrigin(NSPoint(x: row.maxX - 12.5 - versionLabel.frame.width,
+                                        y: floor(row.midY - versionLabel.frame.height / 2)))
+    versionLabel.textColor = about.isHighlighted ? .selectedMenuItemTextColor : AboutVersionLabel.hintColor
+    content.addSubview(versionLabel)
   }
 
-  @objc private func selectReadingSpeed(_ item: NSMenuItem) {
-    guard let speed = ReadingSpeed(rawValue: item.tag) else { return }
-    speed.save(in: .standard)
-    for sibling in item.menu?.items ?? [] {
-      sibling.state = sibling === item ? .on : .off
-    }
+  func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+    versionLabel.textColor = item === about ? .selectedMenuItemTextColor : AboutVersionLabel.hintColor
+  }
+
+  func menuDidClose(_ menu: NSMenu) {
+    versionLabel.removeFromSuperview()
+  }
+
+  @objc private func showAbout() {
+    // LSUIElement apps are not active by default; without this the panel opens behind other windows.
+    NSApp.activate(ignoringOtherApps: true)
+    let bundle = Bundle.main
+    let options = AboutPanel.options(
+      name: isDevelopmentBuild ? "Chytanka - Dev" : "Chytanka",
+      info: bundle.infoDictionary ?? [:],
+      locale: Locale(identifier: bundle.preferredLocalizations.first ?? "en"),
+      repository: URL(string: "https://github.com/ihororlovskyi/chytanka")!,
+      credit: String(localized: "Lesya Pronunciations"),
+      creditLink: String(localized: "Pronunciations"),
+      license: bundle.url(forResource: "cmudict-LICENSE", withExtension: nil)
+    )
+    NSApplication.shared.orderFrontStandardAboutPanel(options: options)
+  }
+
+  private(set) lazy var settingsWindow: SettingsWindow = {
+    let window = SettingsWindow(includeLogin: !isDevelopmentBuild)
+    window.delegate = self
+    window.speed.target = self
+    window.speed.action = #selector(selectReadingSpeed(_:))
+    window.translation.target = self
+    window.translation.action = #selector(toggleTranslation)
+    window.login.target = self
+    window.login.action = #selector(toggleLaunchAtLogin)
+    refreshSettings(window)
+    return window
+  }()
+
+  @objc private func showSettings() {
+    refreshSettings(settingsWindow)
+    NSApp.activate(ignoringOtherApps: true)
+    settingsWindow.makeKeyAndOrderFront(nil)
+  }
+
+  func windowDidBecomeKey(_ notification: Notification) {
+    if let window = notification.object as? SettingsWindow { refreshSettings(window) }
+  }
+
+  private func refreshSettings(_ window: SettingsWindow) {
+    window.speed.selectItem(withTag: ReadingSpeed.current(in: settingsDefaults).rawValue)
+    window.translation.state = translationPreference.isEnabled ? .on : .off
+    if !isDevelopmentBuild { refreshLoginItem(window.login) }
+  }
+
+  @objc private func togglePause() {
+    if speaker.isPaused { speaker.resume() } else { speaker.pause() }
+  }
+
+  @objc private func selectReadingSpeed(_ sender: NSPopUpButton) {
+    ReadingSpeed(rawValue: sender.selectedTag())?.save(in: settingsDefaults)
   }
 
   private var isReading: Bool {
@@ -248,11 +274,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func refreshReadingIcon() {
     let busy = isReading
     progressItem.isHidden = !busy
+    let paused = speaker.isPaused
+    pauseItem.isHidden = !speaker.isSpeaking
+    pauseItem.title = paused ? String(localized: "Resume") : String(localized: "Pause")
+    progressItem.title = paused ? String(localized: "Paused") : String(localized: "Reading…")
     guard let button = readingButton else { return }
-    let done = !busy && speaker.completed && showsCheck
-    button.image = busy ? playIcon : (done ? checkIcon : idleIcon)
-    let idleLabel = done ? String(localized: "Reading finished") : "Chytanka"
-    button.setAccessibilityLabel(busy ? String(localized: "Chytanka is reading") : idleLabel)
+    button.image = paused ? icons.paused : (busy ? icons.reading : icons.idle)
+    let status = paused ? String(localized: "Paused") : String(localized: "Chytanka is reading")
+    button.setAccessibilityLabel(busy ? status : "Chytanka")
     button.toolTip = String(localized: "Open Chytanka menu")
   }
 
@@ -260,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard !isReading, !selectionInFlight, !feedback.isSpeaking else { return }
     speaker.clearCompletion()
     confirmation.cancel()
-    let speed = ReadingSpeed.current(in: .standard)
+    let speed = ReadingSpeed.current(in: settingsDefaults)
     switch voicePreference.summaryVoice(for: agent, localVoices: { Speaker.ukrainianVoices().map(\.identifier) }) {
     case .cloud(let cloud):
       speaker.read(SentenceSplitter.stream(text), voice: .cloud(cloud), speed: speed) { _ in
@@ -388,7 +417,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func speakSelection(_ text: String) {
-    let speed = ReadingSpeed.current(in: .standard)
+    let speed = ReadingSpeed.current(in: settingsDefaults)
     let cloudVoice = voicePreference.cloudVoice
     let translate = SelectionLanguage.needsTranslation(text, enabled: translationPreference.isEnabled)
     readRoute = "\(translate ? "translated" : "original") \(cloudVoice?.rawValue ?? "local"), \(text.count) characters"
@@ -421,6 +450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc private func toggleTranslation() {
+    defer { settingsWindow.translation.state = translationPreference.isEnabled ? .on : .off }
     if translationPreference.isEnabled {
       translationPreference.isEnabled = false
       return
@@ -428,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
     alert.messageText = String(localized: "Translate English selections with OpenAI?")
-    alert.informativeText = String(localized: "When this is on, Chytanka sends each selection it recognizes as English to OpenAI, using your API key and credits, and reads the Ukrainian translation sentence by sentence. Ukrainian and mixed text is read as is and is not sent for translation. Turn this off at any time in the menu.")
+    alert.informativeText = String(localized: "When this is on, Chytanka sends each selection it recognizes as English to OpenAI, using your API key and credits, and reads the Ukrainian translation sentence by sentence. Ukrainian and mixed text is read as is and is not sent for translation. Turn this off at any time in Settings.")
     alert.addButton(withTitle: String(localized: "Turn On Translation"))
     alert.addButton(withTitle: String(localized: "Cancel"))
     guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -459,8 +489,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   // Rebuilt on every open, so a voice downloaded in System Settings shows up without a restart.
   func menuNeedsUpdate(_ menu: NSMenu) {
-    translationMenuItem.state = translationPreference.isEnabled ? .on : .off
-    refreshLoginItem()
     rebuildVoices(voiceMenu)
     summaryMenu.removeAllItems()
     for agent in SummaryAgent.allCases {
@@ -611,34 +639,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     alert.runModal()
   }
 
-  private func refreshUpdateItem() {
-    guard let version = updater.availableVersion else {
-      updateMenuItem.isHidden = true
-      return
-    }
-    updateMenuItem.title = String(format: String(localized: "Download and Install %@"), version)
-    updateMenuItem.isHidden = false
-  }
-
-  @objc private func installUpdate() {
-    updater.install()
-  }
-
-  private func refreshLoginItem() {
+  private func refreshLoginItem(_ login: NSButton) {
     switch SMAppService.mainApp.status {
     case .enabled:
-      loginItemMenuItem.title = String(localized: "Launch at Login")
-      loginItemMenuItem.state = .on
+      login.title = String(localized: "Launch at Login")
+      login.state = .on
     case .requiresApproval:
-      loginItemMenuItem.title = String(localized: "Launch at Login - Approval Required")
-      loginItemMenuItem.state = .mixed
+      login.allowsMixedState = true
+      login.title = String(localized: "Launch at Login - Approval Required")
+      login.state = .mixed
     default:
-      loginItemMenuItem.title = String(localized: "Launch at Login")
-      loginItemMenuItem.state = .off
+      login.title = String(localized: "Launch at Login")
+      login.state = .off
     }
   }
 
   @objc private func toggleLaunchAtLogin() {
+    defer { refreshLoginItem(settingsWindow.login) }
     let service = SMAppService.mainApp
     // Registered but unapproved: only System Settings can approve it.
     if service.status == .requiresApproval {
@@ -660,6 +677,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       alert.alertStyle = .warning
       alert.runModal()
     }
-    refreshLoginItem()
   }
+}
+
+// Keep the whole native About row clickable, including the version text.
+private final class AboutVersionLabel: NSTextField {
+  // A second vibrancy pass can make tertiary text disappear on dark menus.
+  override var allowsVibrancy: Bool { false }
+  static let hintColor = NSColor(name: nil) { appearance in
+    appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+      ? NSColor.white.withAlphaComponent(0.3)
+      : NSColor.black.withAlphaComponent(0.35)
+  }
+
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

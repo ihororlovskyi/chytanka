@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.0.9
+
+### English
+
+- Pause reading from the menu bar and resume where you left off, even after changing the selection. Stop discards the rest. Small play and pause symbols keep the tryzub in place. The completion checkmark is gone.
+- Settings now opens a separate window for speed, English translation and launch at login. Voice and Agent Summaries stay in the main menu.
+- About shows the version and date. Select **Pronunciations** for the bundled CMU dictionary notice.
+- **Check for Updates…** checks GitHub only when you ask. It never downloads or installs an update. For Homebrew installations, use `brew upgrade --cask chytanka` once the cask is available.
+- After upgrading, macOS may require you to re-enable Chytanka under System Settings → Privacy & Security → Accessibility.
+
+### Українською
+
+- Поставте читання на паузу й продовжте з того самого місця, навіть якщо вже виділили інший текст. Зупинка скидає залишок. Маленькі індикатори відтворення й паузи не зсувають тризуб. Галочку завершення прибрано.
+- Швидкість, переклад англійських виділень і запуск під час входу тепер в окремому вікні налаштувань. Голос і висновки агентів залишилися в головному меню.
+- Вікно «Про Читанку» показує версію й дату. Натисніть «Вимова», щоб відкрити ліцензію словника CMU з пакета програми.
+- **Перевірити оновлення…** звертається до GitHub лише на ваш запит. Читанка нічого не завантажує й не встановлює автоматично. Для встановленої через Homebrew копії виконайте `brew upgrade --cask chytanka`, коли оновлення з’явиться в каталозі.
+- Після оновлення macOS може знову попросити дозвіл у Системних параметрах → Приватність і безпека → Доступність.
+
 ## v0.0.8
 
 - Open **About Chytanka** for the version, date, GitHub and dictionary license. A menu bar checkmark shows when playback finishes. You can turn it off in the menu.
