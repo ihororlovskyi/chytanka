@@ -1,4 +1,4 @@
-"""Claude Code and Codex CLI prompt and Stop hooks. Never start an app, run a shell or open a transcript."""
+"""Claude Code, Codex CLI and Pi summary adapter. Never start an app, run a shell or open a transcript."""
 import hashlib
 import json
 import os

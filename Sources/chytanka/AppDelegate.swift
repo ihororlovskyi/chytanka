@@ -318,9 +318,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
   @objc private func toggleSummaries(_ item: NSMenuItem) {
     guard let agent = item.representedObject as? SummaryAgent else { return }
-    setSummaries(agent, enabled: !summaries[agent])
+    let enable = !summaries[agent]
+    if agent == .pi, enable,
+       let voice = OpenAIVoice(identifier: voicePreference.effectiveIdentifier(for: agent)) {
+      guard confirmCloudVoice(voice, agent: agent, upgrading: false),
+            voicePreference.effectiveIdentifier(for: agent) == voice.identifier else { return }
+    }
+    setSummaries(agent, enabled: enable)
   }
 
+  private static let piCloudNotice = String(localized: "Even if Pi runs locally with Ollama, Chytanka sends the summary to OpenAI for speech and uses API credits. Choose Lesya for local speech.")
   private static let piInstructions = String(localized: "Start a new Pi session or run /reload in Pi.")
   private static let claudeInstructions = String(localized: "Restart Claude Code. When both readers are on, put Chytanka first and Lesya last in separate paragraphs.")
 
@@ -335,7 +342,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       let preview = NSAlert()
       preview.messageText = "\(action) \(agent.name)?"
       var details = [plan.file.path + (agent == .pi ? " → before_agent_start / agent_settled" : " → hooks.Stop")]
-      if agent == .pi { details.append(Self.piInstructions) }
+      if agent == .pi {
+        details.append(String(localized: "Pi loads this TypeScript extension in every session. It calls Chytanka’s local Python adapter."))
+        details.append(Self.piInstructions)
+      }
       if plan.restoresLesya {
         details.append(String(localized: "Restore the previous Lesya command. Its own speech setting will apply."))
       } else if plan.parallel {
@@ -359,7 +369,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
           details.append(Self.claudeInstructions)
         }
         if OpenAIVoice(identifier: voicePreference.effectiveIdentifier(for: agent)) != nil {
-          details.append(String(localized: "With an OpenAI voice selected, enabled summaries are sent to OpenAI and use API credits."))
+          details.append(agent == .pi ? Self.piCloudNotice :
+            String(localized: "With an OpenAI voice selected, enabled summaries are sent to OpenAI and use API credits."))
         }
       }
       preview.informativeText = details.joined(separator: "\n\n")
@@ -605,7 +616,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
     if let agent {
       alert.messageText = String(format: String(localized: "Use OpenAI %@ for %@ summaries?"), voice.name, agent.name)
-      details.append(String(format: String(localized: "When enabled, %@ summaries will automatically be sent to OpenAI and use API credits."), agent.name))
+      if agent == .pi {
+        details.append(Self.piCloudNotice)
+      } else {
+        details.append(String(format: String(localized: "When enabled, %@ summaries will automatically be sent to OpenAI and use API credits."), agent.name))
+      }
     } else {
       alert.messageText = String(format: String(localized: "Use OpenAI %@ as the default voice?"), voice.name)
       details.append(String(localized: "Selected text will be sent to OpenAI and use API credits."))

@@ -95,3 +95,5 @@
 "Start a new Pi session or run /reload in Pi." = "Запустіть нову сесію Pi або виконайте /reload у Pi.";
 "Disconnected." = "Від’єднано.";
 "Check the Pi extension folder and its permissions, then try again." = "Перевірте папку розширень Pi та права доступу до неї й повторіть спробу.";
+"Even if Pi runs locally with Ollama, Chytanka sends the summary to OpenAI for speech and uses API credits. Choose Lesya for local speech." = "Навіть якщо Pi працює локально через Ollama, Читанка надсилає висновок до OpenAI для озвучення й витрачає кредити API. Для локального озвучення виберіть Лесю.";
+"Pi loads this TypeScript extension in every session. It calls Chytanka’s local Python adapter." = "Pi завантажує це розширення TypeScript у кожній сесії. Воно викликає локальний Python-адаптер Читанки.";

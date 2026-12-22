@@ -71,6 +71,8 @@ off. Connecting and disconnecting work in the app without editing JSON.
   Start a new session or run `/reload` after connecting or disconnecting. The extension
   checks the switch at `before_agent_start` and forwards only the marked final paragraph
   after `agent_settled`. Interrupted runs, tool results and intermediate replies stay silent.
+  With a shared or individual OpenAI voice, Pi summaries go to OpenAI for speech
+  and use API credits even with local Ollama. Choose Lesya under **Pi · Voice** for local speech.
   Pi must load global extensions. A custom agent directory or `--no-extensions` skips this setup.
 
 Disconnect and reconnect if you add Lesya later or previously used a preview build. This also updates old commands so a missing app cannot block prompts. For Claude Code and Codex CLI,
@@ -112,7 +114,7 @@ cloud voice instead. When both used the same service, the selection voice wins.
 
 **Stop** ends playback. Turning off one agent stops only that agent’s speech.
 The app skips events while closed, busy, disabled or missing a voice. Within
-60 seconds it ignores repeated Codex turn IDs or identical Claude replies
+60 seconds it ignores repeated Codex or Pi turn IDs or identical Claude replies
 from the same session.
 
 To remove an integration before moving or uninstalling Chytanka, choose

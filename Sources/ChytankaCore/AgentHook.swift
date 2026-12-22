@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 
@@ -19,6 +20,13 @@ public struct AgentHook {
   private let updated: Data?
   private let piDirectories: [URL]
 
+  // Keep the ownership envelope stable across template and app-path changes.
+  // This detects edits, not authorship. Never execute the installed file to inspect it.
+  private static func piHeader(_ body: Data) -> Data {
+    let checksum = Data(SHA256.hash(data: body)).base64EncodedString()
+    return Data("// Chytanka Pi v1 sha256:\(checksum)\n".utf8)
+  }
+
   public init(agent: SummaryAgent, home: URL, adapter: URL) throws {
     if agent == .pi {
       let root = home.appendingPathComponent(".pi")
@@ -31,14 +39,20 @@ public struct AgentHook {
       let source = try String(contentsOf: template, encoding: .utf8)
       let marker = #""__CHYTANKA_ADAPTER__""#
       guard source.components(separatedBy: marker).count == 2 else { throw Failure.invalid }
-      let literal = String(decoding: try JSONEncoder().encode(adapter.path), as: UTF8.self)
+      let encoder = JSONEncoder()
+      encoder.outputFormatting = .withoutEscapingSlashes
+      let literal = String(decoding: try encoder.encode(adapter.path), as: UTF8.self)
       let content = Data(source.replacingOccurrences(of: marker, with: literal).utf8)
       original = try Self.read(file)
-      guard original == nil || original == content else { throw Failure.conflict }
+      if let original {
+        guard let newline = original.firstIndex(of: 10),
+              original.prefix(through: newline) == Self.piHeader(original.dropFirst(newline + 1))
+        else { throw Failure.conflict }
+      }
       connected = original != nil
-      updated = connected ? nil : content
+      updated = connected ? nil : Self.piHeader(content) + content
       backup = connected ? extensions.appendingPathComponent(".chytanka-\(UUID().uuidString).bak") : nil
-      before = connected ? adapter.path : nil
+      before = connected ? file.lastPathComponent : nil
       after = connected ? nil : adapter.path
       promptCommand = nil
       parallel = false

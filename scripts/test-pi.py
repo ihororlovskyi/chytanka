@@ -1,4 +1,6 @@
 """Run Pi against a loopback-only fake model and a private fake Chytanka socket."""
+import base64
+import hashlib
 import http.server
 import json
 import os
@@ -36,7 +38,9 @@ def smoke(home, server, listener):
     extensions.mkdir(parents=True)
     source = (ROOT / "Resources/chytanka-pi.ts").read_text()
     adapter = ROOT / "Resources/agent-stop.py"
-    (extensions / "chytanka.ts").write_text(source.replace('"__CHYTANKA_ADAPTER__"', json.dumps(str(adapter))))
+    body = source.replace('"__CHYTANKA_ADAPTER__"', json.dumps(str(adapter), ensure_ascii=False))
+    digest = base64.b64encode(hashlib.sha256(body.encode()).digest()).decode()
+    (extensions / "chytanka.ts").write_text(f"// Chytanka Pi v1 sha256:{digest}\n" + body)
     (agent / "models.json").write_text(json.dumps({"providers": {"localtest": {
         "api": "openai-completions", "baseUrl": f"http://127.0.0.1:{server.server_port}/v1",
         "apiKey": "fake", "models": [{"id": "test"}]}}}))

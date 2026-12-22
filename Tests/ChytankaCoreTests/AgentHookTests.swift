@@ -183,7 +183,7 @@ extension AgentHookTests {
     let code = String(decoding: contents, as: UTF8.self)
     XCTAssertTrue(code.contains("agent_settled"))
     XCTAssertFalse(code.contains("__CHYTANKA_ADAPTER__"))
-    XCTAssertTrue(code.contains(String(decoding: try JSONEncoder().encode(adapter.path), as: UTF8.self)))
+    XCTAssertTrue(code.contains(adapter.path))
     let other = add.file.deletingLastPathComponent().appendingPathComponent("other.ts")
     try Data("keep".utf8).write(to: other)
     let remove = try preview(.pi)
@@ -200,10 +200,27 @@ extension AgentHookTests {
     let add = try preview(.pi)
     try add.apply()
     let remove = try preview(.pi)
-    try Data("custom".utf8).write(to: add.file)
+    let edited = try Data(contentsOf: add.file) + Data("// custom".utf8)
+    try edited.write(to: add.file)
     XCTAssertThrowsError(try remove.apply())
     XCTAssertThrowsError(try preview(.pi))
-    XCTAssertEqual(try String(contentsOf: add.file), "custom")
+    XCTAssertEqual(try Data(contentsOf: add.file), edited)
+  }
+
+  func testPiDisconnectAfterTemplateChangeAndSharedDirectoryRefusal() throws {
+    try preparePi()
+    let add = try preview(.pi)
+    try add.apply()
+    let template = adapter.deletingLastPathComponent().appendingPathComponent("chytanka-pi.ts")
+    let changed = try Data(contentsOf: template) + Data("// next release".utf8)
+    try changed.write(to: template)
+    let remove = try preview(.pi)
+    XCTAssertTrue(remove.connected)
+    try remove.apply()
+    let parent = add.file.deletingLastPathComponent()
+    try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: parent.path)
+    XCTAssertThrowsError(try preview(.pi))
+    XCTAssertThrowsError(try add.apply())
   }
 
   func testPiRefusesRedirectedParent() throws {
