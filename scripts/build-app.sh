@@ -21,7 +21,7 @@ plutil -replace ChytankaBuildDate -string "$(date -u +%F)" "$APP/Contents/Info.p
 mkdir -p "$APP/Contents/Resources"
 cp "$PROJECT_ROOT/Resources/cmudict.dict" "$APP/Contents/Resources/"
 cp "$PROJECT_ROOT/Resources/cmudict-LICENSE" "$APP/Contents/Resources/cmudict-LICENSE.txt"
-cp Resources/Tryzub.svg Resources/agent-stop.py Resources/Chytanka.icns "$APP/Contents/Resources/"
+cp Resources/Tryzub.svg Resources/agent-stop.py Resources/chytanka-pi.ts Resources/Chytanka.icns "$APP/Contents/Resources/"
 cp -R "$PROJECT_ROOT/Resources/uk.lproj" "$APP/Contents/Resources/"
 codesign --force --sign - "$APP"
 

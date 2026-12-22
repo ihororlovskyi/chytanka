@@ -22,7 +22,11 @@ def endpoint():
   return directory / name
 
 
-def enabled(codex):
+def source(mode):
+  return {"codex": 2, "pi": 3}.get(mode, 1)
+
+
+def enabled(mode):
   # Ask the running app. The prompt and reply never travel over this channel.
   try:
     server = endpoint()
@@ -31,7 +35,7 @@ def enabled(codex):
       client.settimeout(0.3)
       client.bind(str(path))
       try:
-        client.sendto(bytes([2 if codex else 1]), str(server))
+        client.sendto(bytes([source(mode)]), str(server))
         return client.recv(1) == b"\x01"
       finally:
         path.unlink()
@@ -50,7 +54,7 @@ def lesya_enabled():
 
 def instructions(mode):
   labels = []
-  if enabled(mode == "codex"):
+  if enabled(mode):
     labels.append(CHYTANKA)
   if mode == "claude-parallel" and lesya_enabled():
     labels.append(LESYA)
@@ -83,14 +87,13 @@ def paragraph_text(reply, mode):
 
 
 def deliver(event, mode):
-  codex = mode == "codex"
   if not isinstance(event, dict) or event.get("hook_event_name") != "Stop":
     return
   reply = event.get("last_assistant_message")
   session = event.get("session_id")
   if not isinstance(reply, str) or not isinstance(session, str) or not session:
     return
-  if codex:
+  if mode in ("codex", "pi"):
     turn = event.get("turn_id")
     if not isinstance(turn, str) or not turn:
       return
@@ -102,7 +105,7 @@ def deliver(event, mode):
   text = " ".join(text.translate(str.maketrans("", "", "*_#>|")).split())[:600]
   if not text:
     return
-  key = bytes([2 if codex else 1]) + hashlib.sha256((session + "\0" + turn).encode()).digest()
+  key = bytes([source(mode)]) + hashlib.sha256((session + "\0" + turn).encode()).digest()
   # Darwin limits local datagrams to 2048 bytes. Drop a partial final UTF-8 scalar.
   body = text.encode()[:2015].decode(errors="ignore").encode()
   with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
@@ -115,10 +118,10 @@ if __name__ == "__main__":
   output = {} if mode.startswith("codex") else None
   try:
     event = json.load(sys.stdin)
-    if mode in ("claude-parallel-prompt", "claude-summary-prompt", "codex-prompt"):
+    if mode in ("claude-parallel-prompt", "claude-summary-prompt", "codex-prompt", "pi-prompt"):
       if isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit":
         output = instructions(mode[:-7])
-    elif mode in ("claude", "claude-lesya", "claude-parallel", "claude-summary", "codex"):
+    elif mode in ("claude", "claude-lesya", "claude-parallel", "claude-summary", "codex", "pi"):
       deliver(event, mode)
   except (ValueError, OSError, RecursionError):
     pass

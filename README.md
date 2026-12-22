@@ -7,7 +7,7 @@ Tiny macOS menu bar app that reads the selected text aloud in Ukrainian.
 Select text in any app and press **Control-Escape**. Press it again to stop.
 Click the menu bar tryzub to open the menu. Choose **Read Selection** to hear
 how to use the shortcut. Clicking the icon during playback opens the menu
-without interrupting speech. The menu shows **Reading…** while active. Choose **Stop** to stop immediately. For Marin or Cedar,
+without interrupting speech. The menu shows **Reading…** while active. Choose **Stop** to stop immediately. For any OpenAI voice,
 Chytanka requests the fixed confirmation “Зупиняюся.” from OpenAI. It uses
 a local voice if that request fails or takes longer than 700 ms. Local reading
 always uses local confirmation. Starting a new reading cancels the prompt.
@@ -21,24 +21,24 @@ After playback, the usual menu bar icon returns.
 English words are transliterated into Ukrainian letters, so the Ukrainian
 voice reads them close to English pronunciation. Use **Voice** to choose Lesya or, once downloaded, Lesya (Enhanced).
 Enable **Settings… → Launch at Login** to start Chytanka automatically.
-Under **Settings… → Reading Speed**, choose one pace for Lesya, Marin, and Cedar.
+Under **Settings… → Reading Speed**, choose one pace for Lesya and all OpenAI voices.
 It applies to the next selection. Chytanka adjusts playback speed locally
-for both OpenAI voices.
+for all OpenAI voices.
 
 ## Optional OpenAI voices
 
 Chytanka uses a local Ukrainian voice by default. To try an OpenAI voice,
 create a project API key in your OpenAI Platform organization and save it
-under **Voice → Set or Remove OpenAI API Key…**. Then choose **OpenAI · Marin (AI)**
-or **OpenAI · Cedar (AI)** in the Voice menu. Both use the same key, stored
+under **Voice → Set or Remove OpenAI API Key…**. In the Voice menu, choose **Marin**, **Cedar**,
+**Coral**, **Sage** or **Ash**. All five use the same key, stored
 in the Mac's Keychain and kept private from the app's updater. Chytanka
 remembers your choice across launches.
 
-With Marin or Cedar selected, reading sends the selected text (up to 3,000 characters)
+With an OpenAI voice selected, reading sends the selected text (up to 3,000 characters)
 to OpenAI Realtime and uses your API credits. No microphone access is used.
 It reads the original text rather than applying the offline transliteration
 dictionary. Realtime can misread or paraphrase; use a local voice for private
-text or whenever exact reading matters. Marin and Cedar read sentence by
+text or whenever exact reading matters. OpenAI voices read sentence by
 sentence: playback starts as soon as the first sentence is ready, while the
 next ones are prepared. **Stop** cancels the request or
 playback. Select Lesya to switch back, or remove the key from the Voice menu.
@@ -55,9 +55,9 @@ sent for translation; with the setting off, nothing is sent for translation.
 
 ## Agent summaries
 
-Open **Agent Summaries** and choose **Manage Connection…** for Claude Code
-or Codex CLI. Review the file, the Stop and UserPromptSubmit commands and the backup path.
-Choose **Connect**, then enable reading for that agent. Both switches start
+Open **Agent Summaries** and choose **Manage Connection…** for Claude Code,
+Codex CLI or Pi. Review the proposed file and commands.
+Choose **Connect**, then enable reading for that agent. All three switches start
 off. Connecting and disconnecting work in the app without editing JSON.
 
 - **Claude Code** uses `~/.claude/settings.json`. Connect keeps the standard
@@ -67,8 +67,13 @@ off. Connecting and disconnecting work in the app without editing JSON.
 - **Codex CLI** uses `~/.codex/hooks.json`. Restart the CLI and review both
   commands in [`/hooks`](https://developers.openai.com/codex/hooks/).
   Untrusted commands are skipped. Codex Desktop and cloud sessions are unverified.
+- **Pi** (tested with CLI 1.10.0) loads `~/.pi/agent/extensions/chytanka.ts`.
+  Start a new session or run `/reload` after connecting or disconnecting. The extension
+  checks the switch at `before_agent_start` and forwards only the marked final paragraph
+  after `agent_settled`. Interrupted runs, tool results and intermediate replies stay silent.
+  Pi must load global extensions. A custom agent directory or `--no-extensions` skips this setup.
 
-Disconnect and reconnect if you add Lesya later or previously used a preview build. This also updates old commands so a missing app cannot block prompts. At each prompt,
+Disconnect and reconnect if you add Lesya later or previously used a preview build. This also updates old commands so a missing app cannot block prompts. For Claude Code and Codex CLI,
 `UserPromptSubmit` asks the running app for that agent’s switch. A closed or
 unresponsive app counts as off. Alongside Lesya, it also checks the existing
 `LESYA_SUMMARY_ENABLED` flag without running or editing the script. It asks the
@@ -85,16 +90,16 @@ cannot guarantee compliance, especially with conflicting permanent instructions.
 Stop only forwards the marked Chytanka paragraph. Historical Claude Stop commands
 (`claude`, `claude-lesya`) retain the original Lesya marker until reconnected.
 
-Both integrations use the default client configuration directories and
+All three integrations use the default client configuration directories and
 `/usr/bin/python3`. The adapter takes up to 600 characters from
 `last_assistant_message` without opening a transcript. **Voice** sets the
-default for manual reading and both agents. In **Agent Summaries**, open
-**Claude Code · Voice** or **Codex CLI · Voice** to choose a different voice
+default for manual reading and all three agents. In **Agent Summaries**, open
+**Claude Code · Voice**, **Codex CLI · Voice** or **Pi · Voice** to choose a different voice
 for just that agent. Choose **Use default voice** to follow future changes
 to the default. If an explicitly selected local voice becomes unavailable,
 that agent stays silent until the voice returns or you choose another one.
 
-Marin and Cedar send enabled summaries to OpenAI automatically and use API
+OpenAI voices send enabled summaries to OpenAI automatically and use API
 credits. Confirm the affected sources when choosing an OpenAI voice or
 returning to an OpenAI default. A local default leaves explicit cloud
 choices in place. To keep all speech local, also reset those overrides or
@@ -181,6 +186,8 @@ retention on your Mac. Signing does not grant the initial permission.
 
 ```sh
 swift test
+node scripts/test-pi-events.mjs   # Node 24
+python3 scripts/test-pi.py       # Pi CLI, isolated local model
 ./scripts/build-app.sh   # prints the path to build/Chytanka.app
 open build/Chytanka.app
 ```

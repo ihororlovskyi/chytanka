@@ -16,7 +16,7 @@ final class AgentHookTests: XCTestCase {
   }
 
   func testExistingConfigAndRollback() throws {
-    for agent in SummaryAgent.allCases {
+    for agent in [SummaryAgent.claude, .codex] {
       let file = try preview(agent).file
       try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: false)
       let legacy = agent == .claude ? #",{"type":"command","command":"python3 ~/.claude/hooks/lesya_summary.py"}"# : ""
@@ -57,7 +57,7 @@ final class AgentHookTests: XCTestCase {
   }
 
   func testMissingAppDoesNotBlockAgentAndOldCommandsRemainRemovable() throws {
-    for agent in SummaryAgent.allCases {
+    for agent in [SummaryAgent.claude, .codex] {
       let add = try preview(agent)
       for command in [try XCTUnwrap(add.after), try XCTUnwrap(add.promptCommand)] {
         let process = Process()
@@ -160,5 +160,57 @@ final class AgentHookTests: XCTestCase {
       XCTAssertThrowsError(try preview(.claude))
       XCTAssertEqual(try Data(contentsOf: file), Data(value.utf8))
     }
+  }
+}
+
+extension AgentHookTests {
+  private func preparePi() throws {
+    let resources = adapter.deletingLastPathComponent()
+    try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+    let template = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/chytanka-pi.ts")
+    try FileManager.default.copyItem(at: template, to: resources.appendingPathComponent("chytanka-pi.ts"))
+  }
+
+  func testPiConnectAndDisconnectOnlyManageOurExtension() throws {
+    try preparePi()
+    let add = try preview(.pi)
+    XCTAssertEqual(add.file.path, home.appendingPathComponent(".pi/agent/extensions/chytanka.ts").path)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: add.file.path))
+    try add.apply()
+    try add.apply()
+    let contents = try Data(contentsOf: add.file)
+    let code = String(decoding: contents, as: UTF8.self)
+    XCTAssertTrue(code.contains("agent_settled"))
+    XCTAssertFalse(code.contains("__CHYTANKA_ADAPTER__"))
+    XCTAssertTrue(code.contains(String(decoding: try JSONEncoder().encode(adapter.path), as: UTF8.self)))
+    let other = add.file.deletingLastPathComponent().appendingPathComponent("other.ts")
+    try Data("keep".utf8).write(to: other)
+    let remove = try preview(.pi)
+    XCTAssertTrue(remove.connected)
+    try remove.apply()
+    try remove.apply()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: add.file.path))
+    XCTAssertEqual(try Data(contentsOf: XCTUnwrap(remove.backup)), contents)
+    XCTAssertEqual(try String(contentsOf: other), "keep")
+  }
+
+  func testPiPreservesForeignAndConcurrentChanges() throws {
+    try preparePi()
+    let add = try preview(.pi)
+    try add.apply()
+    let remove = try preview(.pi)
+    try Data("custom".utf8).write(to: add.file)
+    XCTAssertThrowsError(try remove.apply())
+    XCTAssertThrowsError(try preview(.pi))
+    XCTAssertEqual(try String(contentsOf: add.file), "custom")
+  }
+
+  func testPiRefusesRedirectedParent() throws {
+    try preparePi()
+    let add = try preview(.pi)
+    try FileManager.default.createSymbolicLink(at: home.appendingPathComponent(".pi"), withDestinationURL: home)
+    XCTAssertThrowsError(try add.apply())
+    XCTAssertThrowsError(try preview(.pi))
   }
 }

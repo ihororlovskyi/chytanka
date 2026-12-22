@@ -16,9 +16,36 @@ public struct AgentHook {
   public let restoresLesya: Bool
   public let parallel: Bool
   private let original: Data?
-  private let updated: Data
+  private let updated: Data?
+  private let piDirectories: [URL]
 
   public init(agent: SummaryAgent, home: URL, adapter: URL) throws {
+    if agent == .pi {
+      let root = home.appendingPathComponent(".pi")
+      let directory = root.appendingPathComponent("agent")
+      let extensions = directory.appendingPathComponent("extensions")
+      piDirectories = [root, directory, extensions]
+      try Self.checkPiDirectories(piDirectories, create: false)
+      file = extensions.appendingPathComponent("chytanka.ts")
+      let template = adapter.deletingLastPathComponent().appendingPathComponent("chytanka-pi.ts")
+      let source = try String(contentsOf: template, encoding: .utf8)
+      let marker = #""__CHYTANKA_ADAPTER__""#
+      guard source.components(separatedBy: marker).count == 2 else { throw Failure.invalid }
+      let literal = String(decoding: try JSONEncoder().encode(adapter.path), as: UTF8.self)
+      let content = Data(source.replacingOccurrences(of: marker, with: literal).utf8)
+      original = try Self.read(file)
+      guard original == nil || original == content else { throw Failure.conflict }
+      connected = original != nil
+      updated = connected ? nil : content
+      backup = connected ? extensions.appendingPathComponent(".chytanka-\(UUID().uuidString).bak") : nil
+      before = connected ? adapter.path : nil
+      after = connected ? nil : adapter.path
+      promptCommand = nil
+      parallel = false
+      restoresLesya = false
+      return
+    }
+    piDirectories = []
     let path = agent == .claude ? ".claude/settings.json" : ".codex/hooks.json"
     file = home.appendingPathComponent(path)
     original = try Self.read(file)
@@ -131,7 +158,22 @@ public struct AgentHook {
     return try Data(contentsOf: file)
   }
 
+  // A Pi extension executes code. Never follow symlinks or use writable shared directories.
+  private static func checkPiDirectories(_ directories: [URL], create: Bool) throws {
+    for url in directories {
+      if create && mkdir(url.path, 0o700) != 0 && errno != EEXIST { throw Failure.unsafe }
+      var info = stat()
+      if lstat(url.path, &info) != 0 {
+        if !create && errno == ENOENT { return }
+        throw Failure.unsafe
+      }
+      guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
+            info.st_mode & 0o022 == 0 else { throw Failure.unsafe }
+    }
+  }
+
   public func apply() throws {
+    try Self.checkPiDirectories(piDirectories, create: true)
     let parent = file.deletingLastPathComponent()
     if mkdir(parent.path, 0o700) != 0 && errno != EEXIST { throw Failure.unsafe }
     let dir = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -142,11 +184,19 @@ public struct AgentHook {
     if current == updated { return }
     guard current == original else { throw Failure.changed }
     if let original, let backup { try Self.writePrivate(original, to: backup) }
+    guard let updated else {
+      guard try Self.read(file) == original, unlink(file.path) == 0 else { throw Failure.changed }
+      return
+    }
     let temp = parent.appendingPathComponent(".chytanka-\(UUID().uuidString).tmp")
     try Self.writePrivate(updated, to: temp)
     defer { unlink(temp.path) }
     guard try Self.read(file) == original else { throw Failure.changed }
-    guard rename(temp.path, file.path) == 0 else { throw Failure.unsafe }
+    if !piDirectories.isEmpty {
+      guard renamex_np(temp.path, file.path, UInt32(RENAME_EXCL)) == 0 else { throw Failure.changed }
+    } else {
+      guard rename(temp.path, file.path) == 0 else { throw Failure.unsafe }
+    }
   }
 
   private static func writePrivate(_ data: Data, to file: URL) throws {

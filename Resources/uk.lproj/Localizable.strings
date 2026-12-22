@@ -91,3 +91,7 @@
 "GitHub" = "GitHub";
 "Reading unavailable" = "Читання недоступне";
 "Audio playback failed." = "Не вдалося відтворити звук.";
+"Read Pi Summaries" = "Озвучувати висновки Pi";
+"Start a new Pi session or run /reload in Pi." = "Запустіть нову сесію Pi або виконайте /reload у Pi.";
+"Disconnected." = "Від’єднано.";
+"Check the Pi extension folder and its permissions, then try again." = "Перевірте папку розширень Pi та права доступу до неї й повторіть спробу.";

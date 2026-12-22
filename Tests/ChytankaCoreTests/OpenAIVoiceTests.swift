@@ -3,24 +3,28 @@ import Foundation
 import XCTest
 
 final class OpenAIVoiceTests: XCTestCase {
-  func testBothVoicesSendTheSameTextWithOnlyTheVoiceChanged() throws {
+  func testAllVoicesSendTheSameTextWithOnlyTheVoiceChanged() throws {
     let sample = "У Києві зараз 12:30. Перевірте файл README."
-    XCTAssertEqual(OpenAIVoice.allCases.map(\.name), ["Marin", "Cedar"])
+    XCTAssertEqual(OpenAIVoice.allCases.map(\.name), ["Marin", "Cedar", "Coral", "Sage", "Ash"])
+    let ids = ["marin", "cedar", "coral", "sage", "ash"]
     var requests: [Data] = []
-    for voice in OpenAIVoice.allCases {
-      var request = voice.readingRequest(for: sample)
+    for (voice, id) in zip(OpenAIVoice.allCases, ids) {
+      XCTAssertEqual(voice.identifier, "chytanka.openai." + id)
+      let payload = try JSONSerialization.data(withJSONObject: voice.readingRequest(for: sample))
+      var request = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+      XCTAssertEqual(request["type"] as? String, "response.create")
       var response = try XCTUnwrap(request["response"] as? [String: Any])
       let input = try XCTUnwrap(response["input"] as? [[String: Any]])
       XCTAssertEqual(input.count, 1)
       let content = try XCTUnwrap(input.first?["content"] as? [[String: String]])
       XCTAssertEqual(content, [["type": "input_text", "text": sample]])
       var audio = try XCTUnwrap(response["audio"] as? [String: [String: Any]])
-      XCTAssertEqual(audio["output"]?.removeValue(forKey: "voice") as? String, voice.name.lowercased())
+      XCTAssertEqual(audio["output"]?.removeValue(forKey: "voice") as? String, id)
       response["audio"] = audio
       request["response"] = response
       requests.append(try JSONSerialization.data(withJSONObject: request, options: .sortedKeys))
     }
-    XCTAssertEqual(requests.first, requests.last)
+    XCTAssertEqual(Set(requests).count, 1)
   }
 
   func testVoiceSelectionRoundTripsThroughUserDefaultsAndSharesOneSpeed() throws {
@@ -32,7 +36,7 @@ final class OpenAIVoiceTests: XCTestCase {
     defaults.set("chytanka.openai.marin", forKey: "chytanka.voice")
     XCTAssertEqual(preference.cloudVoice, .marin)
     ReadingSpeed.fast.save(in: defaults)
-    for voice in [OpenAIVoice.cedar, .marin] {
+    for voice in OpenAIVoice.allCases {
       preference.select(voice.identifier, for: nil) { _ in true }
       let reopened = try XCTUnwrap(UserDefaults(suiteName: name))
       XCTAssertEqual(VoicePreference(in: reopened).cloudVoice, voice)
