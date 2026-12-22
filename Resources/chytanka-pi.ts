@@ -21,7 +21,7 @@ function send(mode: string, event: object): Promise<string> {
 function insideFence(text: string): boolean {
   let open = "";
   for (const line of text.split("\n")) {
-    const [, fence, rest] = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$/.exec(line) ?? [];
+    const [, fence, rest] = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})([^]*)$/.exec(line) ?? [];
     if (!fence) continue;
     if (!open) open = fence;
     else if (fence[0] === open[0] && fence.length >= open.length && /^[ \t]*$/.test(rest)) open = "";

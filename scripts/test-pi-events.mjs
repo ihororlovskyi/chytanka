@@ -55,6 +55,8 @@ await run([answer("````\n```\n```\n\n" + label + " Quoted")]);
 await run([answer("~~~\r\ncode\r\n\r\n" + label + " Quoted")]);
 await run([answer("```\r\ncode\r\n\r\n" + label + " Quoted")]);
 await run([answer("    " + label + " Indented code")]);
+await run([answer("~~~a\u2028b\n\n" + label + " Quoted")]);
+await run([answer("```a\u2029b\n\n" + label + " Quoted")]);
 await run([answer("~~~\ncode\n~~~\u00a0\n\n" + label + " Quoted")]);
 assert.equal(sent.length, 0);
 await run([answer("```code``` inline\n\n" + label + " Після коду.")]);
