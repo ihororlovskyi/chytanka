@@ -21,10 +21,10 @@ function send(mode: string, event: object): Promise<string> {
 function insideFence(text: string): boolean {
   let open = "";
   for (const line of text.split("\n")) {
-    const [, fence, rest] = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    const [, fence, rest] = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$/.exec(line) ?? [];
     if (!fence) continue;
     if (!open) open = fence;
-    else if (fence[0] === open[0] && fence.length >= open.length && !rest.trim()) open = "";
+    else if (fence[0] === open[0] && fence.length >= open.length && /^[ \t]*$/.test(rest)) open = "";
   }
   return open !== "";
 }
@@ -55,7 +55,7 @@ export default function chytanka(pi: ExtensionAPI) {
     if (event.aborted || message?.role !== "assistant" || message.stopReason !== "stop") return;
     if (message.content.some(part => part.type === "toolCall")) return;
     const text = message.content.filter(part => part.type === "text").map(part => part.text).join("")
-      .replace(/\r\n?/g, "\n").trim();
+      .replace(/\r\n?/g, "\n").trimEnd();
     const paragraph = text.split(/\n\s*\n/).at(-1);
     if (!paragraph?.startsWith(label) || text.indexOf(label) !== text.lastIndexOf(label)
         || paragraph.includes("```") || paragraph.includes("~~~")

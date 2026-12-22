@@ -75,20 +75,20 @@ def inside_fence(text):
   # True when a Markdown code block is still open at the end of the text.
   opened = ""
   for line in text.split("\n"):
-    match = re.match(r" {0,3}(`{3,}|~{3,})(.*)$", line)
+    match = re.match(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)$", line)
     if not match:
       continue
     fence, rest = match.groups()
     if not opened:
       opened = fence
-    elif fence[0] == opened[0] and len(fence) >= len(opened) and not rest.strip():
+    elif fence[0] == opened[0] and len(fence) >= len(opened) and not rest.strip(" \t"):
       opened = ""
   return opened != ""
 
 
 def paragraph_text(reply, mode):
   reply = re.sub(r"\r\n?", "\n", reply)
-  paragraphs = re.split(r"\n\s*\n", reply.strip())
+  paragraphs = re.split(r"\n\s*\n", reply.rstrip())
   label = LESYA if mode in ("claude", "claude-lesya") else CHYTANKA
   if label == CHYTANKA and LESYA in reply:
     # Lesya speaks the entire suffix. It must be last, after Chytanka.

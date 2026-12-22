@@ -54,10 +54,13 @@ await run([answer("~~~md\ntext\n\n" + label + " Quoted")]);
 await run([answer("````\n```\n```\n\n" + label + " Quoted")]);
 await run([answer("~~~\r\ncode\r\n\r\n" + label + " Quoted")]);
 await run([answer("```\r\ncode\r\n\r\n" + label + " Quoted")]);
+await run([answer("    " + label + " Indented code")]);
+await run([answer("~~~\ncode\n~~~\u00a0\n\n" + label + " Quoted")]);
 assert.equal(sent.length, 0);
+await run([answer("```code``` inline\n\n" + label + " Після коду.")]);
 await run([answer("```\ncode\n``````\n\n" + label + " Після коду.")]);
 await run([answer("~~~\r\ncode\r\n~~~\r\n\r\n" + label + " Після коду.")]);
-assert.equal(sent.splice(0).length, 2);
+assert.equal(sent.splice(0).length, 3);
 await run([marked, answer("Ordinary answer\n\n" + label + " Готово.")]);
 assert.deepEqual(sent, [{ hook_event_name: "Stop", session_id: "synthetic", turn_id: "42",
   last_assistant_message: label + " Готово." }]);
