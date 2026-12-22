@@ -20,6 +20,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private let synthesizer = AVSpeechSynthesizer()
   private let audio: @Sendable (String, OpenAIVoice) async throws -> Data
   private let startPlayer: (AVAudioPlayer) -> Bool
+  private let pausePlayer: (AVAudioPlayer) -> Bool
+  private let pauseSpeech: (AVSpeechSynthesizer) -> Bool
+  private let resumeSpeech: (AVSpeechSynthesizer) -> Bool
   private let enqueue: (AVSpeechSynthesizer, AVSpeechUtterance) -> Void
   /// Starts without pronunciations; the full dictionary arrives from `loadDictionary()`.
   private var transliterator = Transliterator(pronunciations: [:])
@@ -47,10 +50,21 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       try await OpenAIReader.audio(for: $0, voice: $1)
     },
     startPlayer: @escaping (AVAudioPlayer) -> Bool = { $0.play() },
+    pausePlayer: @escaping (AVAudioPlayer) -> Bool = {
+      // A finished player can still be waiting for its delegate callback.
+      guard $0.isPlaying else { return false }
+      $0.pause()
+      return true
+    },
+    pauseSpeech: @escaping (AVSpeechSynthesizer) -> Bool = { $0.pauseSpeaking(at: .immediate) },
+    resumeSpeech: @escaping (AVSpeechSynthesizer) -> Bool = { $0.continueSpeaking() },
     enqueue: @escaping (AVSpeechSynthesizer, AVSpeechUtterance) -> Void = { $0.speak($1) }
   ) {
     self.audio = audio
     self.startPlayer = startPlayer
+    self.pausePlayer = pausePlayer
+    self.pauseSpeech = pauseSpeech
+    self.resumeSpeech = resumeSpeech
     self.enqueue = enqueue
     super.init()
     synthesizer.delegate = self
@@ -58,6 +72,58 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
   var isSpeaking: Bool {
     currentUtterance != nil || readingTask != nil || cloudPlayer != nil
+  }
+
+  private(set) var isPaused = false
+  private var pausedPlayer = false
+  private var pausedSpeech = false
+  private var speechStarted = false
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+
+  func pause() {
+    guard isSpeaking, !isPaused else { return }
+    isPaused = true
+    if let cloudPlayer { pausedPlayer = pausePlayer(cloudPlayer) }
+    if currentUtterance != nil {
+      pausedSpeech = pauseSpeech(synthesizer)
+      // Before didStart the synthesizer may not yet accept a pause.
+      if speechStarted && !pausedSpeech { releasePause() }
+    }
+    onActivityChange?()
+  }
+
+  func resume() {
+    guard isPaused else { return }
+    if pausedPlayer, let cloudPlayer, !startPlayer(cloudPlayer) {
+      finishPlayback(cloudPlayer, success: false)
+      return
+    }
+    if pausedSpeech, currentUtterance != nil, !resumeSpeech(synthesizer) {
+      // Keep the same utterance available for another Resume or Stop.
+      log.warning("Speech synthesizer declined resume. Keeping reading paused.")
+      return
+    }
+    releasePause()
+    onActivityChange?()
+  }
+
+  private func releasePause() {
+    isPaused = false
+    pausedPlayer = false
+    pausedSpeech = false
+    let pending = waiting
+    waiting.removeAll()
+    for waiter in pending { waiter.resume() }
+  }
+
+  // Both producer and consumer can be waiting. Stop cancels the reading before
+  // waking them, so neither can start work belonging to a discarded reading.
+  private func waitForResume() async throws {
+    while isPaused {
+      try Task.checkCancellation()
+      await withCheckedContinuation { waiting.append($0) }
+    }
+    try Task.checkCancellation()
   }
 
   /// Reads `sentences` in order, preparing the next one while the current one plays.
@@ -71,7 +137,11 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       prepare = { .text(transliterator.transliterate(text: $0)) }
     case .cloud(let cloud):
       activeCloudVoice = cloud
-      prepare = { [audio] in .audio(try await audio($0, cloud)) }
+      prepare = { [weak self, audio] sentence in
+        guard let self else { throw CancellationError() }
+        try await self.waitForResume()
+        return .audio(try await audio(sentence, cloud))
+      }
     }
     readingTask = Task { [weak self] in
       var failure: Error?
@@ -84,6 +154,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         failure = error
       }
       guard let self, !Task.isCancelled else { return }
+      self.releasePause()
       self.completed = finished
       self.readingTask = nil
       self.activeCloudVoice = nil
@@ -105,7 +176,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   }
 
   private func play(_ prepared: Prepared, voice: Voice, speed: ReadingSpeed) async throws {
-    try Task.checkCancellation()
+    try await waitForResume()
     switch prepared {
     case .text(let text):
       guard case .local(let identifier) = voice,
@@ -164,9 +235,11 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     // Cancel first, so the pipeline sees the cancellation once its playback wait resumes.
     completed = false
     readingTask?.cancel()
+    releasePause()
     readingTask = nil
     activeCloudVoice = nil
     currentUtterance = nil
+    speechStarted = false
     synthesizer.stopSpeaking(at: .immediate)
     cloudPlayer?.stop()
     cloudPlayer = nil
@@ -207,6 +280,11 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
     Task { @MainActor [weak self, weak utterance] in
       guard let self, let utterance, self.currentUtterance === utterance else { return }
+      self.speechStarted = true
+      if self.isPaused && !self.pausedSpeech {
+        self.pausedSpeech = self.pauseSpeech(self.synthesizer)
+        if !self.pausedSpeech { self.releasePause(); self.onActivityChange?() }
+      }
       self.onAudioStart?()
     }
   }
@@ -222,7 +300,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private nonisolated func finishUtterance(_ utterance: AVSpeechUtterance, success: Bool) {
     Task { @MainActor [weak self, weak utterance] in
       guard let self, let utterance, self.currentUtterance === utterance else { return }
-      if self.readingTask == nil { self.completed = success }
+      self.pausedSpeech = false
+      self.speechStarted = false
+      if self.readingTask == nil {
+        self.releasePause()
+        self.completed = success
+      }
       self.currentUtterance = nil
       self.finishSentence(error: success ? nil : PlaybackFailure())
       self.onActivityChange?()
@@ -240,6 +323,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private nonisolated func finishPlayback(_ player: AVAudioPlayer, success: Bool) {
     Task { @MainActor [weak self, weak player] in
       guard let self, let player, self.cloudPlayer === player else { return }
+      self.pausedPlayer = false
       self.cloudPlayer = nil
       self.finishSentence(error: success ? nil : PlaybackFailure())
       self.onActivityChange?()

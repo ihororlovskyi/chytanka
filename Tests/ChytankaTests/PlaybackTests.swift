@@ -48,13 +48,14 @@ final class PlaybackTests: XCTestCase {
 
 extension PlaybackTests {
   @MainActor
-  func testMenuToggleClearsFinishedIconAndDoesNotReviveIt() async throws {
+  func testFinishedIconReturnsToIdleEvenWithLegacyPreference() async throws {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     var pending: (AVSpeechSynthesizer, AVSpeechUtterance)?
     let speaker = Speaker(enqueue: { pending = ($0, $1) })
-    let app = AppDelegate(speaker: speaker, checkDefaults: defaults)
+    defaults.set(true, forKey: "showCompletionCheckmark")
+    let app = AppDelegate(speaker: speaker, settingsDefaults: defaults)
     let button = NSButton()
     app.bindReadingButton(button)
     let idle = try XCTUnwrap(button.image)
@@ -66,17 +67,8 @@ extension PlaybackTests {
     let deadline = ContinuousClock.now + .seconds(2)
     while !speaker.completed && ContinuousClock.now < deadline { await Task.yield() }
     XCTAssertTrue(speaker.completed)
-    let check = try XCTUnwrap(button.image)
-    XCTAssertFalse(check === playing || check === idle)
-    XCTAssertEqual(button.accessibilityLabel(), String(localized: "Reading finished"))
-    let toggle = NSMenuItem()
-    app.toggleCheck(toggle)
-    XCTAssertEqual(toggle.state, .off)
     XCTAssertTrue(button.image === idle)
-    app.toggleCheck(toggle)
-    XCTAssertEqual(toggle.state, .on)
-    XCTAssertTrue(button.image === idle)
-    XCTAssertFalse(speaker.completed)
+    XCTAssertEqual(button.accessibilityLabel(), "Chytanka")
   }
 
   @MainActor

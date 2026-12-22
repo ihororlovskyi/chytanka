@@ -41,8 +41,9 @@ build_dev() {
   cp Resources/Info.plist "$next/Contents/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $ID" -c "Set :CFBundleName Chytanka Dev" "$next/Contents/Info.plist"
   plutil -replace ChytankaBuildDate -string "$(date -u +%F)" "$next/Contents/Info.plist"
-  cp Resources/*.svg Resources/agent-stop.py Resources/Chytanka.icns "$next/Contents/Resources/"
-  cp -R Resources/uk.lproj Resources/cmudict.dict Resources/cmudict-LICENSE "$next/Contents/Resources/"
+  cp Resources/Tryzub.svg Resources/agent-stop.py Resources/Chytanka.icns "$next/Contents/Resources/"
+  cp -R Resources/uk.lproj Resources/cmudict.dict "$next/Contents/Resources/"
+  cp Resources/cmudict-LICENSE "$next/Contents/Resources/cmudict-LICENSE.txt"
   codesign --force --sign "${CHYTANKA_DEV_SIGN_IDENTITY:--}" "$next"
   codesign --verify --strict "$next"
   stop_dev

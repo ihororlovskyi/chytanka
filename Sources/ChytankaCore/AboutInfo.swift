@@ -19,13 +19,13 @@ public enum AboutInfo {
     }
 
     let ukrainian = locale.language.languageCode?.identifier == "uk"
-    let label: String
+    let prefix: String
     let date: Date
     if let released = parse(distributionDateKey) {
-      label = ukrainian ? "Випущено" : "Released"
+      prefix = ukrainian ? "Випущено " : "Released "
       date = released
     } else if let built = parse(buildDateKey) {
-      label = ukrainian ? "Зібрано" : "Built"
+      prefix = ""
       date = built
     } else {
       return nil
@@ -35,7 +35,7 @@ public enum AboutInfo {
     formatter.locale = locale
     formatter.calendar = Calendar(identifier: .gregorian)
     formatter.timeZone = TimeZone(secondsFromGMT: 0)
-    formatter.dateStyle = .long
-    return label + " " + formatter.string(from: date)
+    formatter.dateFormat = "d MMM yyyy"
+    return prefix + formatter.string(from: date)
   }
 }

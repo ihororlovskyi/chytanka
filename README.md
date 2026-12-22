@@ -7,19 +7,21 @@ Tiny macOS menu bar app that reads the selected text aloud in Ukrainian.
 Select text in any app and press **Control-Escape**. Press it again to stop.
 Click the menu bar tryzub to open the menu. Choose **Read Selection** to hear
 how to use the shortcut. Clicking the icon during playback opens the menu
-without interrupting speech. Choose **Stop** to stop immediately. For Marin or Cedar,
+without interrupting speech. The menu shows **Reading…** while active. Choose **Stop** to stop immediately. For Marin or Cedar,
 Chytanka requests the fixed confirmation “Зупиняюся.” from OpenAI. It uses
 a local voice if that request fails or takes longer than 700 ms. Local reading
 always uses local confirmation. Starting a new reading cancels the prompt.
-Open **About Chytanka** with the right arrow to see the running version,
-date, GitHub link and dictionary license. A checkmark replaces the menu bar
-icon after successful playback. The menu shows **Reading…** while a request is active. Turn it off with **Show Checkmark When Finished**.
-Stop, an error or a new reading clears the checkmark.
+Click **About Chytanka** to open the macOS About window with the running version,
+date, GitHub link and dictionary license.
+Use **Pause** while reading and **Resume** to continue from the same position.
+**Stop** discards the rest, even when paused. The position lasts only while
+Chytanka is running. Pausing does not cancel a request already sent to OpenAI.
+After playback, the usual menu bar icon returns.
 
 English words are transliterated into Ukrainian letters, so the Ukrainian
-voice reads them close to English pronunciation. The menu picks the Ukrainian
-voice (Lesya, or Lesya (Enhanced) once downloaded) and can launch the app at
-login. Under **Reading Speed**, choose one pace for Lesya, Marin, and Cedar.
+voice reads them close to English pronunciation. Use **Voice** to choose Lesya or, once downloaded, Lesya (Enhanced).
+Enable **Settings… → Launch at Login** to start Chytanka automatically.
+Under **Settings… → Reading Speed**, choose one pace for Lesya, Marin, and Cedar.
 It applies to the next selection. Chytanka adjusts playback speed locally
 for both OpenAI voices.
 
@@ -43,7 +45,7 @@ playback. Select Lesya to switch back, or remove the key from the Voice menu.
 
 ## Optional translation from English
 
-**Translate English Selections** in the menu is off by default. When you turn
+**Settings… → Translate English Selections** is off by default. When you turn
 it on, Chytanka explains that it sends each selection it recognizes as English
 to OpenAI for translation, using the same API key and your credits. It then
 reads the Ukrainian translation with the selected voice, starting with the
@@ -128,6 +130,11 @@ The app is ad-hoc signed. Open Chytanka from /Applications and confirm the launc
 
 ## Update
 
+Choose **Check for Updates…** below Settings to compare this copy with the latest
+stable GitHub release. Chytanka checks only on request. **Update to v…** shows
+release details with a link to GitHub. The menu never installs anything.
+For Homebrew installations, once the new version is available in the tap:
+
 ```sh
 brew upgrade --cask chytanka
 ```
@@ -160,7 +167,7 @@ The dev app lives in `build/Chytanka Dev.app`, not `/Applications`. Quit
 the installed Chytanka once before starting the dev app so only one copy
 registers Control-Escape. Subsequent runs replace only the dev build.
 The dev app has its own Accessibility permission, settings, and Keychain
-entry. It neither resets Accessibility permissions nor runs the updater.
+entry. It does not reset Accessibility permissions.
 Grant Accessibility to Chytanka Dev manually in System Settings.
 
 The default ad-hoc signature can still cause macOS to request permission
