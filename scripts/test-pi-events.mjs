@@ -47,6 +47,9 @@ await run([marked, answer("No summary")]);
 await run([{ ...marked, role: "toolResult" }]);
 await run([{ ...marked, stopReason: "error" }]);
 await run([{ ...marked, content: [...marked.content, { type: "toolCall" }] }]);
+assert.equal(sent.length, 0);
+// A marked summary that cannot be read is reported by the mark alone, without its text.
+const unread = count => assert.deepEqual(sent.splice(0).map(event => event.last_assistant_message), Array(count).fill("♆"));
 await run([answer(label + " Duplicate\n\n" + label + " Duplicate")]);
 await run([answer("```\n\n" + label + " Quoted")]);
 await run([answer("~~~\n\n" + label + " Quoted\n~~~")]);
@@ -58,11 +61,33 @@ await run([answer("    " + label + " Indented code")]);
 await run([answer("~~~a\u2028b\n\n" + label + " Quoted")]);
 await run([answer("```a\u2029b\n\n" + label + " Quoted")]);
 await run([answer("~~~\ncode\n~~~\u00a0\n\n" + label + " Quoted")]);
-assert.equal(sent.length, 0);
+unread(11);
 await run([answer("```code``` inline\n\n" + label + " Після коду.")]);
 await run([answer("```\ncode\n``````\n\n" + label + " Після коду.")]);
 await run([answer("~~~\r\ncode\r\n~~~\r\n\r\n" + label + " Після коду.")]);
 assert.equal(sent.splice(0).length, 3);
+await run([answer(label + "\n\nOne\n\nTwo")]);
+unread(1);
+await run([answer("Ordinary answer\n\n" + label + "\n\nНижче.")]);
+assert.equal(sent.pop()?.last_assistant_message, label + " Нижче.");
+for (const reply of ["Answer\n\n---\n\n" + label + "\nНижче.", "Answer\n---\n" + label + "\nНижче.\n\n---"]) {
+  await run([answer(reply)]);
+  assert.equal(sent.pop()?.last_assistant_message, label + "\nНижче.");
+}
+// The mark counts only at the start of a line and may stand beside the old label in the answer.
+for (const [reply, paragraph] of [
+  ["Answer about ♆ and " + label + "\n\n---\n\n♆ Читанка. Готово.", "♆ Читанка. Готово."],
+  ["Answer\n\n♆\n\nНижче.", "♆ Нижче."],
+]) {
+  await run([answer(reply)]);
+  assert.equal(sent.pop()?.last_assistant_message, paragraph);
+}
+for (const reply of ["♆ One\n\n♆ Two", "```\n\n♆ Quoted", "♆ One\n\nOrdinary answer"]) {
+  await run([answer(reply)]);
+  unread(1);
+}
+await run([answer("Answer\n\n    ♆ Code")]);
+assert.equal(sent.length, 0);
 await run([marked, answer("Ordinary answer\n\n" + label + " Готово.")]);
 assert.deepEqual(sent, [{ hook_event_name: "Stop", session_id: "synthetic", turn_id: "42",
   last_assistant_message: label + " Готово." }]);

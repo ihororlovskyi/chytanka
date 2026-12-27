@@ -5,21 +5,33 @@
 Tiny macOS menu bar app that reads the selected text aloud in Ukrainian.
 
 Select text in any app and press **Control-Escape**. Press it again to stop.
-Click the menu bar tryzub to open the menu. Choose **Read Selection** to hear
-how to use the shortcut. Clicking the icon during playback opens the menu
-without interrupting speech. The menu shows **Reading…** while active. Choose **Stop** to stop immediately. For any OpenAI voice,
+**Fn-Control** does the same: press both keys and release them without
+pressing anything else.
+Click the menu bar tryzub to open the menu. Choose **Read Selection** to read
+the selected text without the shortcut. Clicking the icon during playback opens the menu
+without interrupting speech. Hold **Option** and choose **Stop** to stop immediately. When it stops
+your own reading with an OpenAI voice,
 Chytanka requests the fixed confirmation “Зупиняюся.” from OpenAI. It uses
 a local voice if that request fails or takes longer than 700 ms. Local reading
-always uses local confirmation. Starting a new reading cancels the prompt.
-Click **About Chytanka** to open the macOS About window with the running version,
-date, GitHub link and dictionary license.
-Use **Pause** while reading and **Resume** to continue from the same position.
-**Stop** discards the rest, even when paused. The position lasts only while
-Chytanka is running. Pausing does not cancel a request already sent to OpenAI.
+always uses local confirmation. Agent summaries stop without a confirmation.
+Starting a new reading cancels the prompt.
+Click **About Chytanka** to see the version, commit, build date and links to
+the releases, the repository and the issue tracker. After a manual update check
+that found a newer version, About also shows **Update available**.
+Press **Escape** in any app while Chytanka reads to pause, and once more to
+continue from the same position. **Pause** and **Resume** in the menu do the same.
+The app you are in receives the key too. **Stop** and **Control-Escape** discard
+the rest, even when paused. The position lasts only while Chytanka is running.
+While the menu is open, hold **Option** to see **Stop** in place of **Pause** or
+**Resume**. Pausing does not cancel a request already sent to OpenAI.
 After playback, the usual menu bar icon returns.
 
+**Enabled**, under About in the menu and first in Settings, switches the whole app off and
+on. While it is off, the icon is gray, nothing is read and the shortcuts do nothing.
+
 English words are transliterated into Ukrainian letters, so the Ukrainian
-voice reads them close to English pronunciation. Use **Voice** to choose Lesya or, once downloaded, Lesya (Enhanced).
+voice reads them close to English pronunciation. Use **Settings… → Voice** to choose Lesya or, once downloaded, Lesya (Enhanced).
+**Voices** in the menu changes the same default voice without opening Settings.
 Enable **Settings… → Launch at Login** to start Chytanka automatically.
 Under **Settings… → Reading Speed**, choose one pace for Lesya and all OpenAI voices.
 It applies to the next selection. Chytanka adjusts playback speed locally
@@ -29,7 +41,7 @@ for all OpenAI voices.
 
 Chytanka uses a local Ukrainian voice by default. To try an OpenAI voice,
 create a project API key in your OpenAI Platform organization and save it
-under **Voice → Set or Remove OpenAI API Key…**. In the Voice menu, choose **Marin**, **Cedar**,
+under **Settings… → Voice → Set or Remove OpenAI API Key…**. In the same list, choose **Marin**, **Cedar**,
 **Coral**, **Sage** or **Ash**. All five use the same key, stored
 in the Mac's Keychain and kept private from the app's updater. Chytanka
 remembers your choice across launches.
@@ -41,7 +53,7 @@ dictionary. Realtime can misread or paraphrase; use a local voice for private
 text or whenever exact reading matters. OpenAI voices read sentence by
 sentence: playback starts as soon as the first sentence is ready, while the
 next ones are prepared. **Stop** cancels the request or
-playback. Select Lesya to switch back, or remove the key from the Voice menu.
+playback. Select Lesya to switch back, or remove the key from the voice list.
 
 ## Optional translation from English
 
@@ -55,7 +67,7 @@ sent for translation; with the setting off, nothing is sent for translation.
 
 ## Agent summaries
 
-Open **Agent Summaries** and choose **Manage Connection…** for Claude Code,
+Turn on **Settings… → Agent Summaries**, open **Agents & Voices** and choose **Manage Connection…** for Claude Code,
 Codex CLI or Pi. Review the proposed file and commands.
 Choose **Connect**, then enable reading for that agent. All three switches start
 off. Connecting and disconnecting work in the app without editing JSON.
@@ -82,27 +94,55 @@ Disconnect and reconnect if you add Lesya later or previously used a preview bui
 `UserPromptSubmit` asks the running app for that agent’s switch. A closed or
 unresponsive app counts as off. Alongside Lesya, it also checks the existing
 `LESYA_SUMMARY_ENABLED` flag without running or editing the script. It asks the
-agent for a normal answer followed by one short Ukrainian paragraph per enabled
+agent for a normal answer, then a divider and one short Ukrainian paragraph per enabled
 reader, separated by blank lines. Omit disabled readers. With both on, use this order:
 
-> Підсумок для Читанки: Перевірки пройшли.
->
-> Підсумок для Лесі: Збірка готова.
+```text
+---
+
+♆ Читанка. Перевірки пройшли.
+
+Підсумок для Лесі:
+Збірка готова.
+```
 
 Lesya reads everything after its marker, so it must come last. Its own fallback
 may say “Готово” if enabled without a marker. Instructions guide the model and
 cannot guarantee compliance, especially with conflicting permanent instructions.
 Stop only forwards the marked Chytanka paragraph. Historical Claude Stop commands
 (`claude`, `claude-lesya`) retain the original Lesya marker until reconnected.
+The earlier Chytanka label, `Підсумок для Читанки:`, still works. A Pi extension connected
+before v0.0.11 keeps using it until you disconnect and reconnect Pi.
+
+A terminal shows `♆` as a small trident. To see the figure of the Chytanka icon in its
+place, install `ChytankaSymbols.ttf` from `/Applications/Chytanka.app/Contents/Resources`
+and put it before the usual font of the terminal. In the settings of VS Code:
+
+```json
+"terminal.integrated.fontFamily": "'Chytanka Symbols', Menlo"
+```
 
 All three integrations use the default client configuration directories and
 `/usr/bin/python3`. The adapter takes up to 600 characters from
 `last_assistant_message` without opening a transcript. **Voice** sets the
 default for manual reading and all three agents. In **Agent Summaries**, open
 **Claude Code · Voice**, **Codex CLI · Voice** or **Pi · Voice** to choose a different voice
-for just that agent. Choose **Use default voice** to follow future changes
+for just that agent. Choose **Use Default Voice** to follow future changes
 to the default. If an explicitly selected local voice becomes unavailable,
 that agent stays silent until the voice returns or you choose another one.
+
+Turn on **Random Local Voice for Each Session** in the same place to tell sessions
+apart by ear. Each agent session gets a random local voice that no other recent
+session has, and keeps it, also after Chytanka restarts. OpenAI voices are never picked. While
+the option is on, the voices chosen for each agent wait unchanged. When there are
+more sessions than voices, the one unheard for the longest time is used again.
+
+A new build may need your permission to read the OpenAI key. Agent summaries
+never open the macOS password dialog: until you allow it, the local Ukrainian
+voice reads them, and **Settings** shows **Allow Access…**. The dialog appears
+only after that button or when you read a selection with an OpenAI voice. The
+local voice also reads a summary when OpenAI does not start within 15 seconds or
+the request fails. After a failure in the middle it reads only what was not heard yet.
 
 OpenAI voices send enabled summaries to OpenAI automatically and use API
 credits. Confirm the affected sources when choosing an OpenAI voice or
@@ -115,10 +155,15 @@ If one voice was local and the other was OpenAI, Chytanka selects
 the local voice for all reading. Choose **Use OpenAI** to share the previous
 cloud voice instead. When both used the same service, the selection voice wins.
 
-**Stop** ends playback. Turning off one agent stops only that agent’s speech.
-The app skips events while closed, busy, disabled or missing a voice. Within
-60 seconds it ignores repeated Codex or Pi turn IDs or identical Claude replies
-from the same session.
+Summaries from all agents share one queue and are read one after another, in
+the order they arrive, with a second of silence between them. At each prompt
+Chytanka asks the agent to start with the name of the repository it reports on,
+so you can tell the summaries apart. They wait while you read a selection or while reading is
+paused. **Stop** and **Control-Escape** end the current summary and
+drop the waiting ones. **Escape** pauses and keeps them. Turning **Agent Summaries** off does the same and leaves
+your own reading alone. Turning off one agent removes only its summaries.
+The app ignores events while closed, disabled or missing a voice. Within 60
+seconds it ignores a repeated delivery of the same reply.
 
 To remove an integration before moving or uninstalling Chytanka, choose
 **Manage Connection… → Disconnect** and restart the agent. Chytanka backs up
@@ -140,20 +185,34 @@ The app is ad-hoc signed. Open Chytanka from /Applications and confirm the launc
 
 ## Update
 
-Choose **Check for Updates…** below Settings to compare this copy with the latest
-stable GitHub release. Chytanka checks only on request. **Update to v…** shows
-release details with a link to GitHub. The menu never installs anything.
-For Homebrew installations, once the new version is available in the tap:
+<details>
+<summary>How to update</summary>
+
+Choose **Check for Updates…** to compare this copy with the latest stable GitHub
+release. Chytanka checks only on request and never installs anything. When there
+is a new version, the window shows the update command for your installation.
+**Run in Terminal** puts it at the iTerm prompt without running it. With other
+terminals, copy the command. For Homebrew installations, once the new version is
+available in the tap:
 
 ```sh
-brew upgrade --cask chytanka
+brew update && brew upgrade --cask chytanka
 ```
 
+Allow Accessibility again after updating.
+
+</details>
+
 ## Uninstall
+
+<details>
+<summary>How to uninstall</summary>
 
 ```sh
 brew uninstall --cask chytanka
 ```
+
+</details>
 
 ## Requirements
 
@@ -162,30 +221,6 @@ brew uninstall --cask chytanka
   Spoken Content → System Voice → Manage Voices. Lesya (Enhanced) sounds more
   natural.
 - Accessibility permission, used to read the selection.
-
-## Local development
-
-From the repository root:
-
-```sh
-./scripts/dev-app.sh run    # incremental build, then start Chytanka Dev
-./scripts/dev-app.sh stop   # stop this checkout's dev app only
-./scripts/dev-app.sh build  # build without launching
-```
-
-The dev app lives in `build/Chytanka Dev.app`, not `/Applications`. Quit
-the installed Chytanka once before starting the dev app so only one copy
-registers Control-Escape. Subsequent runs replace only the dev build.
-The dev app has its own Accessibility permission, settings, and Keychain
-entry. It does not reset Accessibility permissions.
-Grant Accessibility to Chytanka Dev manually in System Settings.
-
-The default ad-hoc signature can still cause macOS to request permission
-again after a rebuild. If you have a persistent signing identity, use
-`CHYTANKA_DEV_SIGN_IDENTITY='your signing identity' ./scripts/dev-app.sh run`
-for every rebuild. Check that the signed builds have the same designated
-requirement (`codesign -dr - "build/Chytanka Dev.app"`) and verify permission
-retention on your Mac. Signing does not grant the initial permission.
 
 ## Build
 
@@ -197,9 +232,20 @@ python3 scripts/test-pi.py       # Pi CLI, isolated local model
 open build/Chytanka.app
 ```
 
-The app is ad-hoc signed, so an Accessibility grant does not survive a rebuild.
-`build-app.sh` resets it, and the next launch asks again. When reading does
-nothing, the app shows an alert that opens the Accessibility settings.
+Quit the installed Chytanka before you open this copy: two running copies both
+answer Control-Escape.
+
+The app is ad-hoc signed, so an Accessibility grant does not survive a rebuild,
+although System Settings can still show it as on. `build-app.sh` does not touch
+permissions, because the copy in `/Applications` shares them. To make macOS ask
+again, reset the grant for both copies and open the app:
+
+```sh
+tccutil reset Accessibility com.ihororlovskyi.chytanka
+```
+
+When reading does nothing, the app shows an alert that opens the Accessibility
+settings.
 
 Logs: `log stream --predicate 'subsystem == "com.ihororlovskyi.chytanka"'`.
 
@@ -220,7 +266,12 @@ numeric (`0.0.N`). About and new Git tags use a single lowercase `v` (`v0.0.N`).
 Leave existing tags unchanged. The installer expects `Chytanka-v0.0.N.zip` for a
 `v0.0.N` tag.
 
-Run `./scripts/build-app.sh --archive` to package a signed local ZIP without
-resetting Accessibility. The build stamps `ChytankaBuildDate` in UTC. Only a
-distributor with a verified publication date should set `ChytankaDistributionDate`
-(`yyyy-MM-dd`) before signing. Otherwise About shows the build date.
+Run `./scripts/build-app.sh --archive` to package a signed local ZIP.
+`./scripts/build-app.sh --rc 1` builds release candidate 1 of a clean commit into
+`build/rc/Chytanka.app`. The build stamps the commit and the UTC date that About
+shows.
+
+Candidates are signed with the maintainer's own certificate, so that macOS keeps
+Accessibility from one candidate to the next. To build one yourself, set
+`CHYTANKA_SIGN_IDENTITY` to your code signing certificate, or to `-` for an ad-hoc
+signature.

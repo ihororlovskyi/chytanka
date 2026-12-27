@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, AgentEndEvent } from "@earendil-works/pi-coding-agent";
 
 const adapter = "__CHYTANKA_ADAPTER__";
+const mark = "♆";
 const label = "Підсумок для Читанки:";
 
 // No shell, session history, provider credentials or prompt in the child process.
@@ -36,10 +37,10 @@ export default function chytanka(pi: ExtensionAPI) {
     enabled = false;
     final = undefined;
     try {
-      const output = await send("pi-prompt", { hook_event_name: "UserPromptSubmit" });
+      const output = await send("pi-prompt", { hook_event_name: "UserPromptSubmit", mark: true });
       const instruction = JSON.parse(output).hookSpecificOutput.additionalContext;
       if (typeof instruction !== "string") return;
-      enabled = instruction.includes(label);
+      enabled = instruction.includes(mark) || instruction.includes(label);
       return { systemPrompt: event.systemPrompt + "\n\n" + instruction };
     } catch { /* A missing app or adapter must not block Pi. */ }
   });
@@ -55,15 +56,24 @@ export default function chytanka(pi: ExtensionAPI) {
     if (event.aborted || message?.role !== "assistant" || message.stopReason !== "stop") return;
     if (message.content.some(part => part.type === "toolCall")) return;
     const text = message.content.filter(part => part.type === "text").map(part => part.text).join("")
-      .replace(/\r\n?/g, "\n").trimEnd();
-    const paragraph = text.split(/\n\s*\n/).at(-1);
-    if (!paragraph?.startsWith(label) || text.indexOf(label) !== text.lastIndexOf(label)
-        || paragraph.includes("```") || paragraph.includes("~~~")
-        || insideFence(text.slice(0, text.indexOf(label)))) return;
+      .replace(/\r\n?/g, "\n").replace(/^-{3,}[ \t]*$/gm, "").trimEnd();
+    const paragraphs = text.split(/\n\s*\n/);
+    let paragraph = paragraphs.at(-1) ?? "";
+    // Some replies put the label in a paragraph of its own.
+    const alone = paragraphs.at(-2)?.trim();
+    if (alone === mark || alone === label) paragraph = alone + " " + paragraph;
+    // The mark counts only at the start of a line. Elsewhere it is an ordinary sign of the answer.
+    const own = paragraph.startsWith(mark) ? mark : label;
+    const before = own === mark ? ("\n" + text).split("\n" + mark) : text.split(label);
+    const readable = paragraph.startsWith(own) && before.length === 2
+      && !paragraph.includes("```") && !paragraph.includes("~~~") && !insideFence(before[0]);
+    if (!readable && !text.includes(label) && !("\n" + text).includes("\n" + mark)) return;
     try {
       await send("pi", {
         hook_event_name: "Stop", session_id: ctx.sessionManager.getSessionId(),
-        turn_id: String(message.timestamp ?? randomUUID()), last_assistant_message: paragraph.slice(0, 4096),
+        turn_id: String(message.timestamp ?? randomUUID()),
+        // The mark alone, without any text: the adapter reports a marked summary it cannot read.
+        last_assistant_message: readable ? paragraph.slice(0, 4096) : mark,
       });
     } catch { /* Notification only. */ }
   });

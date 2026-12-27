@@ -12,7 +12,7 @@ import tempfile
 import threading
 
 ROOT = Path(__file__).resolve().parents[1]
-LABEL = "Підсумок для Читанки:"
+LABEL = "♆"
 
 
 class Model(http.server.BaseHTTPRequestHandler):

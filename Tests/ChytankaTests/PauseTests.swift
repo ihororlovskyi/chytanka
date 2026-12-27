@@ -111,7 +111,7 @@ final class PauseTests: XCTestCase {
     let (responses, reply) = AsyncStream<Data>.makeStream()
     var players: [AVAudioPlayer] = []
     var paused: AVAudioPlayer?
-    let speaker = Speaker(audio: { _, _ in
+    let speaker = Speaker(audio: { _, _, _ in
       requested.fulfill()
       for await data in responses { return data }
       throw Speaker.PlaybackFailure()
@@ -156,7 +156,7 @@ extension PauseTests {
   @MainActor
   func testCloudPauseWhenFinishedCallbackIsPendingDoesNotReplay() async throws {
     var players: [AVAudioPlayer] = []
-    let speaker = Speaker(audio: { _, _ in OpenAIReader.wave(Data(repeating: 0, count: 2400)) },
+    let speaker = Speaker(audio: { _, _, _ in OpenAIReader.wave(Data(repeating: 0, count: 2400)) },
                           startPlayer: { players.append($0); return true })
     speaker.read(AsyncThrowingStream { $0.yield("Раз."); $0.yield("Два."); $0.finish() },
                  voice: .cloud(.cedar), speed: .normal) { _ in XCTFail() }

@@ -11,6 +11,9 @@ public final class StopConfirmation {
 
   public init() {}
 
+  /// True while the cloud phrase is still on its way.
+  public var isPending: Bool { request != nil }
+
   public func cancel() {
     request?.cancel()
     timeout?.cancel()

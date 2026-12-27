@@ -58,16 +58,16 @@ extension PlaybackTests {
     let app = AppDelegate(speaker: speaker, settingsDefaults: defaults)
     let button = NSButton()
     app.bindReadingButton(button)
-    let idle = try XCTUnwrap(button.image)
+    let idle = try XCTUnwrap(app.iconView.image)
     speaker.speak("Тест.", voiceIdentifier: nil, speed: .normal)
-    let playing = try XCTUnwrap(button.image)
+    let playing = try XCTUnwrap(app.iconView.image)
     XCTAssertFalse(playing === idle)
     let next = try XCTUnwrap(pending)
     speaker.speechSynthesizer(next.0, didFinish: next.1)
     let deadline = ContinuousClock.now + .seconds(2)
     while !speaker.completed && ContinuousClock.now < deadline { await Task.yield() }
     XCTAssertTrue(speaker.completed)
-    XCTAssertTrue(button.image === idle)
+    XCTAssertTrue(app.iconView.image === idle)
     XCTAssertEqual(button.accessibilityLabel(), "Chytanka")
   }
 
@@ -123,7 +123,7 @@ extension PlaybackTests {
       let ready = expectation(description: "silent player prepared")
       let failed = expectation(description: "playback failed")
       var pending: AVAudioPlayer?
-      let speaker = Speaker(audio: { _, _ in
+      let speaker = Speaker(audio: { _, _, _ in
         OpenAIReader.wave(Data(repeating: 0, count: 2400))
       }, startPlayer: { player in
         pending = player

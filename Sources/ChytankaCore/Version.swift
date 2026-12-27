@@ -16,19 +16,29 @@ public enum Version {
     return number.isEmpty ? nil : "v" + number
   }
 
+  /// A release candidate `N-rcK` is older than `N`, so the stable release is offered to it.
   public static func isNewer(_ candidate: String, than current: String) -> Bool {
     let lhs = components(candidate)
     let rhs = components(current)
-    for index in 0..<max(lhs.count, rhs.count) {
-      let a = index < lhs.count ? lhs[index] : 0
-      let b = index < rhs.count ? rhs[index] : 0
+    for index in 0..<max(lhs.numbers.count, rhs.numbers.count) {
+      let a = index < lhs.numbers.count ? lhs.numbers[index] : 0
+      let b = index < rhs.numbers.count ? rhs.numbers[index] : 0
       if a != b { return a > b }
     }
-    return false
+    return lhs.candidate ?? .max > rhs.candidate ?? .max
   }
 
-  private static func components(_ version: String) -> [Int] {
+  /// The number of a release candidate label such as `rc1`.
+  public static func candidate(_ label: String) -> Int? {
+    guard label.hasPrefix("rc"), let number = Int(label.dropFirst(2)), number > 0,
+          label == "rc\(number)" else { return nil }
+    return number
+  }
+
+  private static func components(_ version: String) -> (numbers: [Int], candidate: Int?) {
     let number = version.hasPrefix("v") ? version.dropFirst() : version[...]
-    return number.split(separator: ".").map { Int($0) ?? 0 }
+    let parts = number.split(separator: "-", maxSplits: 1)
+    return ((parts.first ?? "").split(separator: ".").map { Int($0) ?? 0 },
+            parts.count == 2 ? candidate(String(parts[1])) : nil)
   }
 }
