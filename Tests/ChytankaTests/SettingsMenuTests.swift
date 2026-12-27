@@ -5,69 +5,290 @@ import XCTest
 
 final class SettingsMenuTests: XCTestCase {
   @MainActor
+  private func makeDefaults() throws -> UserDefaults {
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+    return defaults
+  }
+
+  private func key(_ characters: String, code: UInt16, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+    try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+      context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
+  }
+
+  @MainActor
   func testSettingsCloseShortcutInBothLayouts() throws {
     _ = NSApplication.shared
-    let window = SettingsWindow(includeLogin: false)
+    let window = SettingsWindow()
     let panel = Updater().panel
-    for key in ["w", "ц", "W", "Ц"] {
-      let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: key == key.uppercased() ? [.command, .capsLock] : .command,
-        timestamp: 0, windowNumber: 0, context: nil, characters: key, charactersIgnoringModifiers: key,
-        isARepeat: false, keyCode: 13))
+    for letter in ["w", "ц", "W", "Ц"] {
+      let event = try key(letter, code: 13, letter == letter.uppercased() ? [.command, .capsLock] : .command)
       XCTAssertTrue(window.performKeyEquivalent(with: event))
       XCTAssertTrue(panel.performKeyEquivalent(with: event))
     }
   }
 
   @MainActor
-  func testSettingsInStatusMenu() async throws {
+  func testMenuRowsStayTheSameInEveryState() async throws {
     _ = NSApplication.shared
-    let suite = UUID().uuidString
-    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    let speaker = Speaker(pauseSpeech: { _ in true }, resumeSpeech: { _ in true }, enqueue: { _, _ in })
+    let delegate = AppDelegate(speaker: speaker, feedback: Speaker(enqueue: { _, _ in }), settingsDefaults: try makeDefaults())
+    delegate.bindReadingButton(nil)
+    let menu = delegate.statusMenu
+    var rows = ["About Chytanka", "-", "Enabled", "-", "Read Selection", "Pause", "Voices", "-", "Settings…", "Check for Updates…", "-", "Quit Chytanka"]
+    // An alternate item is drawn only while its modifier is held.
+    func visible() -> [String] {
+      menu.items.filter { !$0.isHidden && !$0.isAlternate }.map { $0.isSeparatorItem ? "-" : $0.title }
+    }
+    let read = try XCTUnwrap(menu.item(withTitle: "Read Selection")), stop = try XCTUnwrap(menu.item(withTitle: "Stop"))
+    XCTAssertEqual(read.keyEquivalent, "\u{1b}")
+    XCTAssertEqual(read.keyEquivalentModifierMask, .control)
+    XCTAssertEqual(stop.keyEquivalent, "\u{1b}")
+    XCTAssertEqual(stop.keyEquivalentModifierMask, .option)
+    XCTAssertEqual(menu.item(withTitle: "Settings…")?.keyEquivalent, ",")
+    XCTAssertEqual(menu.item(withTitle: "Quit Chytanka")?.keyEquivalent, "q")
+    XCTAssertEqual(menu.items.filter { $0.submenu != nil }.map(\.title), ["Voices"])
+
+    let pause = try XCTUnwrap(menu.item(withTitle: "Pause"))
+    XCTAssertEqual(pause.keyEquivalent, "\u{1b}")
+    XCTAssertEqual(pause.keyEquivalentModifierMask, [])
+    XCTAssertTrue(stop.isAlternate)
+    XCTAssertEqual(menu.index(of: stop), menu.index(of: pause) + 1)
+
+    XCTAssertEqual(visible(), rows)
+    XCTAssertFalse(stop.isEnabled || pause.isEnabled)
+    XCTAssertTrue(read.isEnabled)
+    speaker.speak("Тест.", voiceIdentifier: nil, speed: .normal)
+    XCTAssertEqual(visible(), rows)
+    XCTAssertTrue(stop.isEnabled && pause.isEnabled)
+    speaker.pause()
+    rows[5] = "Resume"
+    XCTAssertEqual(visible(), rows)
+    XCTAssertTrue(stop.isEnabled && pause.isEnabled)
+    // Read Selection keeps the toggle of Control-Escape.
+    menu.performActionForItem(at: menu.index(of: read))
+    XCTAssertFalse(speaker.isSpeaking || stop.isEnabled || pause.isEnabled)
+    rows[5] = "Pause"
+    XCTAssertEqual(visible(), rows)
+  }
+
+  @MainActor
+  func testEscapeMatchesOnlyThePlainKey() throws {
+    XCTAssertTrue(EscapeMonitor.matches(try key("\u{1b}", code: 53, [])))
+    XCTAssertTrue(EscapeMonitor.matches(try key("\u{1b}", code: 53, .capsLock)))
+    for flags in [NSEvent.ModifierFlags.control, .option, .command, .shift, [.control, .shift]] {
+      XCTAssertFalse(EscapeMonitor.matches(try key("\u{1b}", code: 53, flags)))
+    }
+    XCTAssertFalse(EscapeMonitor.matches(try key("a", code: 0, [])))
+    // Nothing is watched until the app runs with a status item.
+    let speaker = Speaker(enqueue: { _, _ in })
+    let monitor = EscapeMonitor {}
+    XCTAssertFalse(monitor.isActive)
+    monitor.isActive = true
+    XCTAssertTrue(monitor.isActive)
+    monitor.isActive = false
+    XCTAssertFalse(monitor.isActive)
+    speaker.stop()
+  }
+
+  @MainActor
+  func testFnControlFiresOnceAndOnlyAlone() throws {
+    var fired = 0
+    let chord = ReadingChord { fired += 1 }
+    func flags(_ steps: NSEvent.ModifierFlags...) throws {
+      for flags in steps {
+        chord.handle(try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0,
+          windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 59)))
+      }
+    }
+    let both: NSEvent.ModifierFlags = [.function, .control]
+    try flags(.function, both)
+    XCTAssertEqual(fired, 0, "waits for the release")
+    try flags(.control)
+    XCTAssertEqual(fired, 1)
+    try flags([])
+    XCTAssertEqual(fired, 1)
+    try flags(.control, both, [])
+    XCTAssertEqual(fired, 2)
+    try flags([.control, .capsLock], both.union(.capsLock), .capsLock)
+    XCTAssertEqual(fired, 3)
+    // One key alone, a third modifier before, during or after.
+    try flags(.function, [], .control, [])
+    try flags(.shift, [.shift, .function], both.union(.shift), both, .control, [])
+    try flags(.function, both, both.union(.option), both, [])
+    XCTAssertEqual(fired, 3)
+    // Fn-Control-F is another shortcut, also when the letter comes before the second modifier.
+    try flags(.function, both)
+    chord.handle(try key("f", code: 3, both))
+    try flags(.control, [])
+    try flags(.control)
+    chord.handle(try key("f", code: 3, .control))
+    try flags(both, .control, [])
+    XCTAssertEqual(fired, 3)
+    // Typing without modifiers does not spoil the next chord.
+    chord.handle(try key("f", code: 3, []))
+    try flags(.function, both, .function, both, .function, [])
+    XCTAssertEqual(fired, 4)
+  }
+
+  @MainActor
+  func testMainScreenControlsAndPersistence() async throws {
+    _ = NSApplication.shared
+    let defaults = try makeDefaults()
     ReadingSpeed.fast.save(in: defaults)
     let translation = TranslationPreference(in: defaults)
     translation.isEnabled = true
     let delegate = AppDelegate(settingsDefaults: defaults)
-    let main = delegate.statusMenu
-    let item = try XCTUnwrap(main.item(withTitle: "Settings…"))
-    XCTAssertNil(item.submenu)
-    XCTAssertTrue(item.target === delegate)
-    XCTAssertNotNil(item.action)
-    XCTAssertEqual(main.items.filter { !$0.isHidden && !$0.isSeparatorItem }.map(\.title), [
-      "Read Selection", "Stop", "Voice", "Agent Summaries", "About Chytanka", "Settings…", "Check for Updates…", "Quit Chytanka",
-    ])
-    let about = try XCTUnwrap(main.item(withTitle: "About Chytanka"))
-    let index = main.index(of: about)
-    XCTAssertNil(about.submenu)
-    XCTAssertTrue(about.target === delegate)
-    XCTAssertTrue(main.item(at: index + 1)?.isSeparatorItem == true)
-    XCTAssertTrue(main.item(at: index + 2) === item)
-    XCTAssertEqual(main.item(at: index + 3)?.title, "Check for Updates…")
-    XCTAssertTrue(main.item(at: index + 4)?.isSeparatorItem == true)
-    XCTAssertEqual(item.keyEquivalent, ",")
-    XCTAssertEqual(main.item(withTitle: "Quit Chytanka")?.keyEquivalent, "q")
-
     let window = delegate.settingsWindow
-    XCTAssertTrue(window === delegate.settingsWindow)
-    XCTAssertFalse(window.isReleasedWhenClosed)
-    XCTAssertTrue(window.canBecomeKey)
-    XCTAssertEqual(window.speed.itemArray.map(\.tag), ReadingSpeed.allCases.map(\.rawValue))
-    XCTAssertEqual(window.speed.selectedTag(), ReadingSpeed.fast.rawValue)
+    XCTAssertEqual(window.title, "Chytanka Settings")
+    XCTAssertTrue(window.canBecomeKey && !window.isReleasedWhenClosed)
+    XCTAssertEqual(window.selectedSpeed, .fast)
+    XCTAssertEqual(window.speedValue.stringValue, "115%")
+    XCTAssertEqual(window.speed.numberOfTickMarks, 5)
+    XCTAssertTrue(window.speed.allowsTickMarkValuesOnly)
     XCTAssertEqual(window.translation.state, .on)
-    for control in [window.speed, window.translation, window.login] {
+    for control in [window.enabled, window.voice, window.speed, window.translation, window.login, window.summaries] as [NSControl] {
       XCTAssertTrue(control.window === window)
-      XCTAssertTrue(control.target === delegate)
-      XCTAssertNotNil(control.action)
     }
-    for speed in ReadingSpeed.allCases {
-      window.speed.selectItem(withTag: speed.rawValue)
+    for (index, speed) in ReadingSpeed.allCases.enumerated() {
+      window.speed.integerValue = index
       XCTAssertTrue(window.speed.sendAction(window.speed.action, to: window.speed.target))
       XCTAssertEqual(ReadingSpeed.current(in: defaults), speed)
+      XCTAssertEqual(window.speedValue.stringValue, "\(speed.rawValue)%")
     }
     window.translation.performClick(nil)
     XCTAssertFalse(translation.isEnabled)
-    let reopened = AppDelegate(settingsDefaults: defaults)
-    XCTAssertEqual(reopened.settingsWindow.translation.state, .off)
-    XCTAssertEqual(reopened.settingsWindow.speed.selectedTag(), ReadingSpeed.faster.rawValue)
+    let reopened = AppDelegate(settingsDefaults: defaults).settingsWindow
+    XCTAssertEqual(reopened.translation.state, .off)
+    XCTAssertEqual(reopened.selectedSpeed, .faster)
+  }
+
+  @MainActor
+  func testSwitchedOffAppReadsNothingAndTurnsGray() async throws {
+    _ = NSApplication.shared
+    let defaults = try makeDefaults()
+    var queued: [String] = [], notes: [String] = []
+    let speaker = Speaker(enqueue: { queued.append($1.speechString) })
+    var asked = 0
+    let delegate = AppDelegate(speaker: speaker, settingsDefaults: defaults, canReadSelection: { true },
+                               selectedText: { asked += 1; return "Вручну." }, note: { notes.append($0) })
+    let button = NSButton()
+    delegate.bindReadingButton(button)
+    try XCTSkipIf(Speaker.ukrainianVoices().isEmpty, "Requires a Ukrainian system voice")
+    delegate.summaries.isEnabled = true
+    delegate.summaries[.claude] = true
+    let menu = delegate.statusMenu, window = delegate.settingsWindow
+    let enabled = try XCTUnwrap(menu.item(withTitle: "Enabled"))
+    func visible() -> [String] {
+      menu.items.filter { !$0.isHidden && !$0.isAlternate }.map { $0.isSeparatorItem ? "-" : $0.title }
+    }
+    let all = visible()
+    XCTAssertTrue(enabled.state == .on && window.enabled.state == .on)
+    XCTAssertEqual(delegate.iconView.alphaValue, 1)
+
+    // Off ends the summary being read and drops the waiting one.
+    delegate.readSummary(.claude, "Перший.")
+    delegate.readSummary(.claude, "Другий.")
+    XCTAssertEqual(queued, ["Перший."])
+    menu.performActionForItem(at: menu.index(of: enabled))
+    XCTAssertFalse(speaker.isSpeaking || delegate.summaries.appIsEnabled || delegate.summaries.isReading(.claude))
+    XCTAssertEqual(notes, ["summary 1 claude start", "summary 2 claude end off", "summary 1 claude end off"])
+    XCTAssertEqual(visible(), ["About Chytanka", "-", "Enabled", "-", "Settings…", "Check for Updates…", "-", "Quit Chytanka"])
+    XCTAssertTrue(enabled.state == .off && window.enabled.state == .off)
+    XCTAssertEqual(delegate.iconView.alphaValue, 0.43, accuracy: 0.001)
+    XCTAssertEqual(button.accessibilityLabel(), "Chytanka is off")
+
+    // Neither a summary nor the selection is read, and no other switch has moved.
+    delegate.readSummary(.claude, "Третій.")
+    let read = try XCTUnwrap(menu.item(withTitle: "Read Selection"))
+    _ = NSApp.sendAction(try XCTUnwrap(read.action), to: read.target, from: read)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(asked, 0)
+    XCTAssertEqual(queued, ["Перший."])
+    XCTAssertTrue(delegate.summaries.isEnabled && delegate.summaries[.claude])
+    XCTAssertFalse(AppDelegate(settingsDefaults: defaults).summaries.appIsEnabled, "kept after a restart")
+
+    window.enabled.performClick(nil)
+    XCTAssertEqual(visible(), all)
+    XCTAssertEqual(delegate.iconView.alphaValue, 1)
+    delegate.readSummary(.claude, "Четвертий.")
+    let limit = ContinuousClock.now + .seconds(3)
+    while !speaker.isSpeaking && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertEqual(queued, ["Перший.", "Четвертий."])
+    speaker.stop()
+  }
+
+  @MainActor
+  func testAgentSummariesSwitchKeepsEverythingElse() async throws {
+    _ = NSApplication.shared
+    let defaults = try makeDefaults()
+    var queued: [String] = []
+    let speaker = Speaker(audio: { _, _, _ in XCTFail("Cloud request"); throw CancellationError() },
+                          enqueue: { queued.append($1.speechString) })
+    let delegate = AppDelegate(speaker: speaker, settingsDefaults: defaults,
+                               canReadSelection: { true }, selectedText: { "Вручну." })
+    delegate.bindReadingButton(nil)
+    try XCTSkipIf(Speaker.ukrainianVoices().isEmpty, "Requires a Ukrainian system voice")
+    let voices = VoicePreference(in: defaults)
+    voices.select(OpenAIVoice.sage.identifier, for: .codex) { _ in true }
+    delegate.summaries.isEnabled = true
+    delegate.summaries[.claude] = true
+    let window = delegate.settingsWindow
+    let claude = try XCTUnwrap(window.agents[.claude])
+    func saved() -> [String] {
+      SummaryAgent.allCases.map { "\(delegate.summaries[$0]) \(voices.overrideIdentifier(for: $0) ?? "-")" }
+    }
+    let before = saved()
+    func flip() {
+      window.summaries.state = window.summaries.state == .on ? .off : .on
+      _ = window.summaries.sendAction(window.summaries.action, to: window.summaries.target)
+    }
+    XCTAssertTrue(window.agentsRow.isEnabled)
+
+    // A summary is being read and another arrives: it waits, and Off drops it for good.
+    delegate.readSummary(.claude, "Перший.")
+    delegate.readSummary(.claude, "Другий.")
+    XCTAssertEqual(queued, ["Перший."])
+    flip()
+    XCTAssertFalse(speaker.isSpeaking || window.agentsRow.isEnabled)
+    XCTAssertFalse(window.agentsRow.button.isEnabled)
+    delegate.readSummary(.claude, "Третій.")
+    XCTAssertFalse(speaker.isSpeaking)
+    XCTAssertEqual(saved(), before)
+
+    // Reading a selection starts while the switch is off and survives both changes.
+    let menu = delegate.statusMenu
+    menu.performActionForItem(at: menu.indexOfItem(withTitle: "Read Selection"))
+    let limit = ContinuousClock.now + .seconds(3)
+    while !speaker.isSpeaking && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertEqual(queued, ["Перший.", "Вручну."])
+    flip()
+    delegate.readSummary(.claude, "Четвертий.")
+    flip()
+    XCTAssertTrue(speaker.isSpeaking)
+    flip()
+    speaker.stop()
+    XCTAssertEqual(queued, ["Перший.", "Вручну."])
+    XCTAssertTrue(window.agentsRow.isEnabled)
+    XCTAssertEqual(saved(), before)
+
+    // The second screen of the same window.
+    XCTAssertNil(window.back.window, "no back button on the first screen")
+    XCTAssertTrue(window.titlebarAccessoryViewControllers.isEmpty)
+    window.agentsRow.button.performClick(nil)
+    XCTAssertTrue(window.showsAgents && claude.voice.window === window)
+    XCTAssertTrue(window.back.window === window)
+    XCTAssertEqual(window.title, "Agent Summaries")
+    XCTAssertEqual(claude.read.state, .on)
+    XCTAssertEqual(window.agents[.codex]?.voice.titleOfSelectedItem, "OpenAI · Sage (AI)")
+    claude.read.isEnabled = true
+    claude.read.performClick(nil)
+    XCTAssertFalse(delegate.summaries[.claude])
+    XCTAssertTrue(delegate.summaries.isEnabled)
+    window.back.performClick(nil)
+    XCTAssertFalse(window.showsAgents)
+    XCTAssertNil(window.back.window)
+    XCTAssertEqual(window.title, "Chytanka Settings")
   }
 }

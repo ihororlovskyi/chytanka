@@ -20,13 +20,15 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.0.10</string>
+	<string>0.0.11</string>
 	<key>CFBundleVersion</key>
-	<string>0.0.10</string>
+	<string>0.0.11</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Chytanka places the update command at the iTerm prompt. You press Return to run it.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 Ihor Orlovskyi</string>
 </dict>

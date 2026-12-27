@@ -14,20 +14,16 @@ final class AgentSummariesTests: XCTestCase {
     let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/agent-stop.py")
 
-    let devScript = home.appendingPathComponent("Chytanka Dev.app/Contents/Resources/agent-stop.py")
-    try FileManager.default.createDirectory(at: devScript.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try FileManager.default.copyItem(at: script, to: devScript)
-
-    func send(_ message: String, event: String = "Stop", dev: Bool = false, turn: String? = nil, mode: String = "claude") throws -> Process {
+    func send(_ message: String, event: String = "Stop", turn: String? = nil, mode: String = "claude", session: String = "synthetic") throws -> Process {
       let process = Process()
       process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-      process.arguments = ["python3", "-I", dev ? devScript.path : script.path, turn == nil ? mode : "codex"]
+      process.arguments = ["python3", "-I", script.path, turn == nil ? mode : "codex"]
       process.standardOutput = FileHandle.nullDevice
       process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
       let pipe = Pipe()
       process.standardInput = pipe
       let data = try JSONSerialization.data(withJSONObject: [
-        "hook_event_name": event, "session_id": "synthetic", "last_assistant_message": message,
+        "hook_event_name": event, "session_id": session, "last_assistant_message": message,
         "transcript_path": "/never/read", "turn_id": turn ?? ""
       ])
       try process.run()
@@ -44,7 +40,7 @@ final class AgentSummariesTests: XCTestCase {
       try await Task.sleep(for: .milliseconds(100))
     }
 
-    func prompt(_ mode: String) async throws -> String {
+    func prompt(_ mode: String, event: String = "") async throws -> String {
       let process = Process()
       process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
       process.arguments = ["-I", script.path, mode + "-prompt"]
@@ -53,7 +49,7 @@ final class AgentSummariesTests: XCTestCase {
       process.standardInput = input
       process.standardOutput = output
       try process.run()
-      input.fileHandleForWriting.write(Data(#"{"hook_event_name":"UserPromptSubmit","prompt":"private"}"#.utf8))
+      input.fileHandleForWriting.write(Data(#"{\#(event)"hook_event_name":"UserPromptSubmit","prompt":"private"}"#.utf8))
       input.fileHandleForWriting.closeFile()
       try await finish([process])
       let data = output.fileHandleForReading.readDataToEndOfFile()
@@ -68,12 +64,17 @@ final class AgentSummariesTests: XCTestCase {
     let voice = VoicePreference(in: defaults)
     _ = voice.migrateToSharedVoice()
     var spoken: [String] = []
-    try summaries.listen(home: home, development: false) { _, text in
+    var unread: [SummaryAgent] = []
+    var sessions: [String] = []
+    try summaries.listen(home: home, unread: { unread.append($0) }, play: { _, text, session in
+      sessions.append(session)
       spoken.append((voice.cloudVoice?.rawValue ?? "local") + "/" + text)
-    }
+    })
     let other = AgentSummaries(defaults: defaults)
-    XCTAssertThrowsError(try other.listen(home: home, development: false) { _, _ in XCTFail() })
+    XCTAssertThrowsError(try other.listen(home: home) { _, _, _ in XCTFail() })
     XCTAssertFalse(summaries[.claude])
+    XCTAssertFalse(summaries.isEnabled)
+    summaries.isEnabled = true
     try await finish([send(label + "Off")])
     summaries[.claude] = true
     XCTAssertTrue(other[.claude])
@@ -83,14 +84,16 @@ final class AgentSummariesTests: XCTestCase {
     let parallel = "claude-parallel"
     let own = "Підсумок для Читанки: "
     let claudeOn = try await prompt(parallel)
-    XCTAssertTrue(claudeOn.hasSuffix("Підсумок для Читанки:"))
+    XCTAssertTrue(claudeOn.hasSuffix("Увімкнені мітки:\n♆"))
+    XCTAssertTrue(claudeOn.contains("назва репозиторію"))
+    XCTAssertTrue(claudeOn.contains("рядок ---"))
     let codexOff = try await prompt("codex")
     XCTAssertFalse(codexOff.contains("Підсумок для"))
     let legacy = home.appendingPathComponent(".claude/hooks/lesya_summary.py")
     try FileManager.default.createDirectory(at: legacy.deletingLastPathComponent(), withIntermediateDirectories: true)
     try Data("LESYA_SUMMARY_ENABLED = True".utf8).write(to: legacy)
     let both = try await prompt(parallel)
-    XCTAssertTrue(both.hasSuffix("Підсумок для Читанки:\nПідсумок для Лесі:"))
+    XCTAssertTrue(both.hasSuffix("Увімкнені мітки:\n♆\nПідсумок для Лесі:"))
     try await finish([send(own + "Off target"), send(label + "Legacy", mode: parallel),
                       send(label + "Both\n\n" + own + "Both", mode: parallel),
                       send(own + "Earlier\n\nOther", mode: parallel)])
@@ -103,13 +106,44 @@ final class AgentSummariesTests: XCTestCase {
     try await finish([send(own + "First\n\n" + label + "Second", mode: parallel)])
     XCTAssertEqual(spoken.last, "local/First")
     spoken.removeLast()
+    // The label may stand in a paragraph of its own, but only right before the last one.
+    let ownLine = own.trimmingCharacters(in: .whitespaces), lesyaLine = label.trimmingCharacters(in: .whitespaces)
+    try await finish([send("Private\n\n" + ownLine + "\n\nНижче", mode: parallel)])
+    try await finish([send(ownLine + "\n\nПерша\n\n" + lesyaLine + "\n\nДруга", mode: parallel)])
+    XCTAssertEqual(spoken.suffix(2), ["local/Нижче", "local/Перша"])
+    spoken.removeLast(2)
+    // The requested form: a divider, the label on its own line, then the text.
+    try await finish([send("Private\n\n---\n\n" + ownLine + "\nЗ роздільником", mode: parallel)])
+    try await finish([send("Private\n---\n" + ownLine + "\nТретя\n\n---\n\n" + lesyaLine + "\nЧетверта", mode: parallel)])
+    XCTAssertEqual(spoken.suffix(2), ["local/З роздільником", "local/Третя"])
+    spoken.removeLast(2)
+    // The mark, also beside the old label. Inside a line both are ordinary text of the answer.
+    let read = [
+      "Про ♆ і мітку \(ownLine)\n\n---\n\n♆ Читанка. Знак ♆ є": "Читанка. Знак є",
+      "Private\n\n♆ \(own)Обидві": "Обидві",
+      "Private\n\n♆\n\nНижче знака": "Нижче знака",
+      "♆ Перша зі знаком\n\n\(lesyaLine)\nДруга": "Перша зі знаком",
+    ]
+    for (message, text) in read {
+      try await finish([send(message, mode: parallel)])
+      XCTAssertEqual(spoken.last, "local/" + text)
+      spoken.removeLast()
+    }
+    unread = []
+    for message in ["♆ One\n\n♆ Two", "```\n♆ Quoted\n\n♆", "♆ One\n\nOther"] {
+      try await finish([send(message, mode: parallel)])
+    }
+    try await finish([send("Only a mention of ♆ here", mode: parallel)])
+    XCTAssertEqual(spoken, ["local/Готово тут"])
+    XCTAssertEqual(unread, [.claude, .claude, .claude])
+    unread = []
+    try await finish([send(ownLine + "\n\nOne\n\nTwo", mode: parallel)])
+    try await finish([send(ownLine, mode: parallel)])
+    try await finish([send("```\n" + ownLine + "\n\nCode\n```", mode: parallel), send("No label", mode: parallel)])
+    XCTAssertEqual(spoken, ["local/Готово тут"])
+    XCTAssertEqual(unread, [.claude, .claude, .claude])
     voice.select(OpenAIVoice.marin.identifier, for: nil) { _ in true }
     try await finish([send(reply), send(label + "Далі")])
-    // A dev bundle and an installed app may run side by side.
-    var devSpoken: [String] = []
-    try other.listen(home: home, development: true) { _, text in devSpoken.append(text) }
-    try await finish([send(label + "Dev", dev: true), send(label + "Installed")])
-    XCTAssertEqual(devSpoken, ["Dev"])
     summaries[.claude] = false
     try await finish([send(label + "Disabled")])
     XCTAssertFalse(summaries[.codex])
@@ -117,12 +151,58 @@ final class AgentSummariesTests: XCTestCase {
     summaries[.codex] = true
     let legacyOnly = try await prompt(parallel)
     XCTAssertTrue(legacyOnly.hasSuffix("Підсумок для Лесі:"))
-    XCTAssertFalse(legacyOnly.contains("Читанки:"))
+    XCTAssertFalse(legacyOnly.contains("♆") || legacyOnly.contains("Читанки:") || legacyOnly.contains("назва репозиторію"))
     let codexOn = try await prompt("codex")
-    XCTAssertTrue(codexOn.hasSuffix("Підсумок для Читанки:"))
+    XCTAssertTrue(codexOn.hasSuffix("Увімкнені мітки:\n♆"))
+    // A Pi extension connected before the mark looks for the old label, a new one asks for the mark.
+    summaries[.pi] = true
+    let piOld = try await prompt("pi"), piNew = try await prompt("pi", event: #""mark":true,"#)
+    XCTAssertTrue(piOld.hasSuffix("Підсумок для Читанки:") && !piOld.contains("♆"))
+    XCTAssertTrue(piNew.hasSuffix("Увімкнені мітки:\n♆"))
+    summaries[.pi] = false
     try await finish([send("Unmarked", turn: "ignore"), send(label + "Legacy", turn: "ignore2")])
     try await finish([send(own + "Final", turn: "1"), send(own + "Final", turn: "1"), send("Intermediate", event: "PostToolUse", turn: "2")])
     try await finish([send(own + "Final", turn: "2"), send(label + "Still off")])
-    XCTAssertEqual(spoken, ["local/Готово тут", "marin/Далі", "marin/Installed", "marin/Final", "marin/Final"])
+    XCTAssertEqual(spoken, ["local/Готово тут", "marin/Далі", "marin/Final", "marin/Final"])
+
+    // The switch above all agents blocks prompts and speech and keeps their own settings.
+    let count = spoken.count
+    summaries.isEnabled = false
+    XCTAssertTrue(summaries[.codex] && !summaries.isReading(.codex))
+    let blocked = try await prompt("codex")
+    XCTAssertFalse(blocked.contains("♆") || blocked.contains("Підсумок для Читанки:"))
+    try await finish([send(own + "Blocked", turn: "3")])
+    summaries.isEnabled = true
+    // Waiting in the socket when the switch goes off: must not play after it is on again.
+    let late = try send(own + "Late", turn: "4")
+    late.waitUntilExit()
+    summaries.isEnabled = false
+    summaries.isEnabled = true
+    try await finish([late])
+    XCTAssertEqual(spoken.count, count)
+    try await finish([send(own + "Again", turn: "5")])
+    XCTAssertEqual(spoken.last, "marin/Again")
+    // Every reply of one session carries the same hash, another session has another one.
+    XCTAssertEqual(Set(sessions).count, 1)
+    try await finish([send(own + "Again", turn: "5", session: "another")])
+    XCTAssertEqual(spoken.count, count + 2)
+    XCTAssertEqual(Set(sessions).count, 2)
+    XCTAssertTrue(sessions.allSatisfy { $0.count == 16 })
+    XCTAssertTrue(summaries[.codex] && !summaries[.claude])
+  }
+
+  @MainActor
+  func testSharedSwitchKeepsBehaviorAfterUpdate() throws {
+    for wasReading in [false, true] {
+      let id = UUID().uuidString
+      let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+      defer { defaults.removePersistentDomain(forName: id) }
+      defaults.set(wasReading, forKey: "chytanka.codex.enabled")
+      let summaries = AgentSummaries(defaults: defaults)
+      XCTAssertEqual(summaries.isEnabled, wasReading)
+      // Later changes of one agent do not move the shared switch.
+      summaries[.codex].toggle()
+      XCTAssertEqual(summaries.isEnabled, wasReading)
+    }
   }
 }

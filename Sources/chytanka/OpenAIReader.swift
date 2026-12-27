@@ -12,11 +12,12 @@ enum OpenAIReader {
   ]
 
   enum Failure: LocalizedError {
-    case keychain, noKey, tooLong, authorization, unavailable, output, translation
+    case keychain, keyDenied, noKey, tooLong, authorization, unavailable, output, translation
     var errorDescription: String? {
       switch self {
       case .keychain: return String(localized: "Could not save the OpenAI key in Keychain.")
-      case .noKey: return String(localized: "Add your OpenAI API key in the Voice menu first.")
+      case .keyDenied: return String(localized: "Chytanka was not allowed to read the OpenAI key in Keychain. Choose Allow Access in Settings.")
+      case .noKey: return String(localized: "Add your OpenAI API key in Settings → Voice first.")
       case .tooLong: return String(localized: "Select no more than 3,000 characters for OpenAI reading.")
       case .authorization: return String(localized: "OpenAI rejected the request. Check your API key, credits, and model access.")
       case .unavailable: return String(localized: "Could not reach OpenAI or finish reading. Try again or select a local voice.")
@@ -44,25 +45,39 @@ enum OpenAIReader {
     }
   }
 
-  private static func readKey() throws -> String {
+  @MainActor static let key = OpenAIKey(read: readKeychain)
+
+  @Sendable private nonisolated static func readKeychain(interactive: Bool) -> OpenAIKey.Read {
+    // The key is in the login keychain, a file-based one. This switch is what stops its
+    // dialog; kSecUseAuthenticationUI works only for the data protection keychain.
+    var allowed: DarwinBoolean = true
+    if !interactive {
+      SecKeychainGetUserInteractionAllowed(&allowed)
+      guard SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { return .denied }
+    }
+    defer { if !interactive { SecKeychainSetUserInteractionAllowed(allowed.boolValue) } }
     var query = keyQuery
     query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: CFTypeRef?
-    guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-          let data = result as? Data, let key = String(data: data, encoding: .utf8), !key.isEmpty
-    else { throw Failure.noKey }
-    return key
+    let status = SecItemCopyMatching(query as CFDictionary, &result)
+    // Anything but an answer about the item itself is a refusal, such as a cancelled dialog.
+    if status == errSecItemNotFound { return .missing }
+    guard status == errSecSuccess else { return .denied }
+    guard let data = result as? Data, let key = String(data: data, encoding: .utf8), !key.isEmpty
+    else { return .missing }
+    return .key(key)
   }
 
   static func fitsLimit(_ text: String) -> Bool {
     text.count <= maximumCharacters && text.utf8.count <= maximumCharacters * 4
   }
 
-  static func audio(for text: String, voice: OpenAIVoice) async throws -> Data {
+  /// `quiet` never lets macOS ask about the key: for speech the user did not start just now.
+  static func audio(for text: String, voice: OpenAIVoice, quiet: Bool = false) async throws -> Data {
     guard fitsLimit(text) else { throw Failure.tooLong }
     var pcm = Data()
-    return try await exchange(voice.readingRequest(for: text)) { type, event in
+    return try await exchange(voice.readingRequest(for: text), quiet: quiet) { type, event in
       switch type {
       case "response.output_audio.delta":
         guard let delta = event["delta"] as? String, let chunk = Data(base64Encoded: delta),
@@ -84,13 +99,14 @@ enum OpenAIReader {
   /// complete, and an unfinished tail is dropped when the response fails. Ending the iteration
   /// (Stop, a new reading) cancels the request.
   static func translation(of text: String) -> AsyncThrowingStream<String, Error> {
+    // The key is in memory by now; a translation never asks for it.
     AsyncThrowingStream { continuation in
       let task = Task {
         do {
           guard fitsLimit(text) else { throw Failure.tooLong }
           var splitter = SentenceSplitter()
           var yielded = false
-          try await exchange(OpenAITranslation.request(for: text)) { type, event -> Void? in
+          try await exchange(OpenAITranslation.request(for: text), quiet: true) { type, event -> Void? in
             switch type {
             // The GA name, plus the beta one; neither is exercised by a live request in tests.
             case "response.output_text.delta", "response.text.delta":
@@ -127,10 +143,14 @@ enum OpenAIReader {
   /// One Realtime request: sends `payload`, passes each server event to `handle` until it returns a result.
   private static func exchange<Output>(
     _ payload: [String: Any],
+    quiet: Bool = false,
     handle: (String?, [String: Any]) throws -> Output?
   ) async throws -> Output {
     var request = URLRequest(url: URL(string: "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini")!)
-    request.setValue("Bearer \(try readKey())", forHTTPHeaderField: "Authorization")
+    let secret = try await key.value(interactive: !quiet)
+    // Stop may have been chosen while Keychain was asking. Then nothing is sent.
+    try Task.checkCancellation()
+    request.setValue("Bearer \(secret)", forHTTPHeaderField: "Authorization")
     let session = URLSession(configuration: .ephemeral)
     let socket = session.webSocketTask(with: request)
     defer {

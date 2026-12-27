@@ -1,5 +1,51 @@
 # Changelog
 
+## v0.0.11
+
+### English
+
+- Agent summaries no longer get lost when several agents finish at once. They share one queue and are read one after another, with a second of silence between them. **Stop** and **Control-Escape** end the current one and drop the waiting ones.
+- **Escape** pauses reading, and the next **Escape** continues from the same position. In the menu **Pause** is the visible row, and **Stop** takes its place while **Option** is held.
+- **Fn-Control** is a second shortcut that reads the selection and stops, like **Control-Escape**. It acts when you release the keys, and only if nothing else was pressed.
+- **Voices** in the menu opens a submenu with all voices, so you can change the default voice without opening Settings.
+- Chytanka asks each agent to start its summary with the name of the repository, so you can tell several summaries in a row apart.
+- Agent summaries follow a divider and start with one sign, `♆`, in place of a label in words. Install the bundled font **Chytanka Symbols** to see the figure of the app icon in its place. The sign is not read aloud, and the old label still works. Reconnect Pi to get the sign there.
+- An agent summary is read even when the agent leaves a blank line after its label. If a labeled summary still cannot be read, the system log says so, without its text.
+- Text selected in a terminal is read without a pause at the end of each wrapped line. Indents at the start of lines are ignored. Paragraphs and list items still end with a pause.
+- Changing a voice no longer cuts off the agent summary being read. The next one uses the new voice.
+- **Random Local Voice for Each Session** in **Agents & Voices** gives every agent session a voice of its own, so you can tell sessions apart by ear. It never picks a paid OpenAI voice. The option is off until you turn it on.
+- Agent summaries never open a Keychain dialog. Without the OpenAI key, or when OpenAI does not answer, the local Ukrainian voice reads them.
+- **Enabled** is the first row under About in the menu and the first setting. Switched off, Chytanka reads nothing, leaves its shortcuts to other apps and shows a gray icon. All other settings stay.
+- One switch turns all agent summaries off without touching each agent’s settings or your own reading.
+- **Settings** holds voice, reading speed, translation, launch at login and agent summaries. The menu is shorter.
+- New blue glass app icon with the tryzub, and matching menu bar icons for idle, reading and paused.
+- The ring of the menu bar icon moves smoothly while Chytanka reads and stands still on pause. With **Reduce Motion** on, its dashes do not move.
+- About shows the version, commit and date, with links to the releases, the repository and the issue tracker.
+- **Check for Updates…** shows the update command and can place it at the iTerm prompt without running it.
+- After upgrading, macOS may require you to re-enable Chytanka under System Settings → Privacy & Security → Accessibility.
+
+### Українською
+
+- Висновки агентів більше не губляться, коли кілька агентів завершують роботу водночас. Вони потрапляють в одну чергу й звучать по черзі, із секундою тиші між ними. **Зупинити** і **Control–Escape** припиняють поточний і відкидають ті, що чекають.
+- **Escape** призупиняє читання, а наступний **Escape** продовжує з того самого місця. У меню видно **Призупинити**, а **Зупинити** з’являється замість нього, поки тримаєте **Option**.
+- **Fn–Control** - друге сполучення, яке читає виділене й зупиняє читання, як **Control–Escape**. Спрацьовує, коли відпускаєте клавіші, і лише якщо більше нічого не натиснуто.
+- **Голоси** в меню відкривають підменю з усіма голосами, тож типовий голос можна змінити без вікна налаштувань.
+- Читанка просить кожного агента починати висновок із назви репозиторію, щоб розрізняти кілька висновків поспіль.
+- Висновки агентів стоять після роздільника й починаються з одного знака `♆` замість мітки словами. Установіть шрифт **Chytanka Symbols** із програми, щоб бачити на його місці фігуру з іконки. Уголос знак не читається, а стара мітка теж працює. Щоб знак з’явився в Pi, підключіть його знову.
+- Висновок агента звучить і тоді, коли агент залишив порожній рядок після мітки. Якщо позначений висновок усе одно не вдалося прочитати, про це є запис у системному журналі, без тексту висновку.
+- Текст, виділений у терміналі, читається без паузи наприкінці кожного перенесеного рядка. Відступи на початку рядків пропускаються. Після абзаців і пунктів списку пауза лишається.
+- Зміна голосу більше не обриває висновок агента, який зараз звучить. Новий голос діє з наступного.
+- **Випадковий локальний голос для кожної сесії** в **Агентах і голосах** дає кожній сесії агента власний голос, щоб розрізняти сесії на слух. Платних голосів OpenAI він не бере. Параметр вимкнений, доки ви його не ввімкнете.
+- Висновки агентів ніколи не відкривають вікно Keychain. Без ключа OpenAI або коли OpenAI не відповідає, їх читає локальний український голос.
+- **Увімкнено** - перший рядок меню під «Про Читанку» і перший параметр. Вимкнена Читанка нічого не читає, не перехоплює своїх сполучень клавіш і показує сірий значок. Решта налаштувань зберігається.
+- Один перемикач вимикає всі висновки агентів і не змінює налаштувань кожного агента та вашого читання.
+- У **Налаштуваннях** зібрано голос, швидкість читання, переклад, запуск під час входу та висновки агентів. Меню стало коротшим.
+- Нова іконка із синього скла з тризубом і такі самі значки в смузі меню для спокою, читання й паузи.
+- Контур значка в смузі меню плавно рухається під час читання й завмирає на паузі. З увімкненим **Зменшити рух** його штрихи нерухомі.
+- «Про Читанку» показує версію, коміт і дату та посилання на релізи, репозиторій і трекер помилок.
+- **Перевірити оновлення…** показує команду оновлення й може вставити її в iTerm без виконання.
+- Після оновлення macOS може знову попросити дозвіл у Системних параметрах → Приватність і безпека → Доступність.
+
 ## v0.0.10
 
 ### English
