@@ -47,7 +47,7 @@ final class AboutWindow: NSWindow {
       views.append(Self.text(version, .labelColor, .systemFont(ofSize: 13, weight: .medium), selectable: true))
     }
     if let date = AboutInfo.dateLine(info: info) { views.append(Self.text(date, .secondaryLabelColor)) }
-    views += [update, links, Self.text("MIT License", .secondaryLabelColor),
+    views += [update, links, Self.text(String(localized: "MIT License"), .secondaryLabelColor),
               Self.text("© 2026 Ihor Orlovskyi", .secondaryLabelColor)]
     for view in views { stack.addArrangedSubview(view) }
     stack.orientation = .vertical

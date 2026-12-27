@@ -31,6 +31,7 @@
 "Released %@" = "Випущено %@";
 "Release Notes" = "Нотатки релізу";
 "Report an Issue" = "Повідомити про помилку";
+"MIT License" = "Ліцензія MIT";
 
 "Chytanka was not allowed to read the OpenAI key in Keychain. Choose Allow Access in Settings." = "Читанці не дозволено прочитати ключ OpenAI у В’язці ключів. Натисніть «Дозволити доступ…» в налаштуваннях.";
 "Allow Access…" = "Дозволити доступ…";

@@ -51,6 +51,13 @@ final class LineWrapTests: XCTestCase {
       Новий рядок
       """)
     for same in ["", "Один рядок.", "яблука\nгруші\nсливи", "Далі\nкінець"] { XCTAssertEqual(LineWrap.joined(same), same) }
-    XCTAssertEqual(LineWrap.joined("  яблука\n  груші\n  сливи"), "яблука\nгруші\nсливи")
+    let long = "Довгий рядок після списку, який займає понад сорок символів."
+    for (list, own) in [("  яблука\n  груші\n  сливи", "яблука\nгруші\nсливи"),
+                        ("  яблука\n  груші\n  \(long)", "яблука\nгруші\n\(long)"),
+                        ("яблука\nгруші\n\(long)", "яблука\nгруші\n\(long)")] {
+      XCTAssertEqual(LineWrap.joined(list), own)
+    }
+    XCTAssertEqual(LineWrap.joined("голос, без\nплатних, а далі йде довгий рядок без жодних відступів."),
+                   "голос, без платних, а далі йде довгий рядок без жодних відступів.")
   }
 }
