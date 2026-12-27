@@ -27,6 +27,14 @@ final class VersionTests: XCTestCase {
     XCTAssertTrue(Version.isNewer("v1.0.0", than: "0.0.7"))
   }
 
+  func testReleaseCandidateIsOlderThanItsRelease() {
+    XCTAssertTrue(Version.isNewer("v0.0.11", than: "0.0.11-rc1"))
+    XCTAssertFalse(Version.isNewer("0.0.11-rc1", than: "0.0.11"))
+    XCTAssertTrue(Version.isNewer("0.0.11-rc2", than: "0.0.11-rc1"))
+    XCTAssertTrue(Version.isNewer("0.0.11-rc1", than: "0.0.10"))
+    XCTAssertFalse(Version.isNewer("0.0.11-rc1", than: "0.0.11-rc1"))
+  }
+
   func testComparesComponentsNumerically() {
     XCTAssertTrue(Version.isNewer("0.0.10", than: "0.0.9"))
     XCTAssertTrue(Version.isNewer("0.1", than: "0.0.9"))

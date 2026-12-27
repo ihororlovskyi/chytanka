@@ -1,4 +1,5 @@
 import AppKit
+import ChytankaCore
 import XCTest
 @testable import chytanka
 
@@ -25,9 +26,9 @@ final class UpdaterTests: XCTestCase {
     _ = NSApplication.shared
     let cases: [(String, Updater.State)] = [
       ("0.0.9", .current), ("v0.0.8", .ahead), ("v0.0.10", .available("v0.0.10")),
-      ("0.1.0", .available("0.1.0")), ("v1.0.0-rc.1", .failed), ("v0..3", .failed),
-      ("v0.0.12/other", .failed), ("v1.0.0", .failed), ("v2.0.0", .failed),
-      ("403", .failed), ("offline", .failed), ("invalid", .failed),
+      ("0.1.0", .available("0.1.0")), ("v1.0.0-rc.1", .failed(.response)), ("v0..3", .failed(.response)),
+      ("v0.0.12/other", .failed(.response)), ("v1.0.0", .failed(.response)), ("v2.0.0", .failed(.response)),
+      ("403", .failed(.limited)), ("offline", .failed(.offline)), ("invalid", .failed(.response)),
     ]
     for (tag, expected) in cases {
       var calls = 0
@@ -52,15 +53,35 @@ final class UpdaterTests: XCTestCase {
       XCTAssertEqual(calls, 1)
       XCTAssertEqual(updater.state, expected, tag)
       XCTAssertTrue(opened.isEmpty)
+      XCTAssertEqual(updater.item.title, "Check for Updates…")
+      XCTAssertEqual(updater.checkButton.title, "Check for Updates")
+      XCTAssertTrue(updater.checkButton.isEnabled)
       if case .available = expected {
-        XCTAssertFalse(updater.releaseButton.isHidden)
+        XCTAssertTrue(updater.releaseButton.isEnabled)
         menu.performActionForItem(at: index)
         XCTAssertEqual(calls, 1)
         updater.releaseButton.performClick(nil)
         XCTAssertEqual(opened.map(\.absoluteString), ["https://github.com/ihororlovskyi/chytanka/releases/tag/\(tag)"])
       } else {
-        XCTAssertTrue(updater.releaseButton.isHidden)
+        XCTAssertFalse(updater.releaseButton.isEnabled || updater.runButton.isEnabled)
       }
+    }
+  }
+
+  @MainActor
+  func testReleaseCandidateIsOfferedTheStableRelease() async throws {
+    _ = NSApplication.shared
+    for (installed, tag, expected) in [("0.0.11-rc1", "v0.0.11", Updater.State.available("v0.0.11")),
+                                       ("0.0.11-rc1", "v0.0.10", .ahead), ("0.0.11", "v0.0.11", .current),
+                                       ("0.0.11-beta", "v0.0.11", .failed(.version))] {
+      let updater = Updater(installed: installed, fetch: { try Self.response($0, tag: tag) },
+                            open: { _ in }, present: { _ in })
+      var changes = 0
+      updater.onChange = { changes += 1 }
+      updater.show()
+      try await settle(updater)
+      XCTAssertEqual(updater.state, expected, installed + " " + tag)
+      XCTAssertEqual(changes, 2)
     }
   }
 
@@ -80,22 +101,166 @@ final class UpdaterTests: XCTestCase {
     speaker.speak("Раз. Два.", voiceIdentifier: nil, speed: .normal)
     menu.performActionForItem(at: menu.index(of: updater.item))
     try await settle(updater)
-    XCTAssertEqual(updater.item.title, "Update to v0.0.9…")
+    XCTAssertEqual(updater.status.stringValue, "Available")
     updater.releaseButton.performClick(nil)
     XCTAssertTrue(speaker.isSpeaking && !speaker.isPaused)
     menu.performActionForItem(at: menu.indexOfItem(withTitle: "Pause"))
-    updater.retry.performClick(nil)
+    updater.checkButton.performClick(nil)
     try await settle(updater)
     updater.releaseButton.performClick(nil)
     XCTAssertEqual(opened, 2)
     XCTAssertTrue(speaker.isSpeaking && speaker.isPaused)
-    updater.retry.performClick(nil)
+    updater.checkButton.performClick(nil)
     try await settle(updater)
-    XCTAssertEqual(updater.item.title, "Check for Updates…")
+    XCTAssertEqual(updater.status.stringValue, "Up to date")
     menu.performActionForItem(at: menu.indexOfItem(withTitle: "Resume"))
     XCTAssertTrue(speaker.isSpeaking && !speaker.isPaused)
     XCTAssertEqual(queued, 1)
     XCTAssertEqual(continued, 1)
     speaker.stop()
+  }
+
+  @MainActor
+  func testRunInTerminalOnlyPreparesTheShownCommand() async throws {
+    _ = NSApplication.shared
+    let resources = "/Applications/Chytanka.app/Contents/Resources"
+    for (method, works) in [(UpdateMethod.homebrew, true), (.homebrew, false), (.standalone(resources), true), (.unknown, true)] {
+      var prepared: [String] = []
+      let updater = Updater(installed: "0.0.10", fetch: { try Self.response($0, tag: "v0.0.11") },
+                            open: { _ in XCTFail() }, present: { _ in }, method: method,
+                            prepare: { prepared.append($0); return works })
+      _ = updater.item.target?.perform(updater.item.action)
+      XCTAssertFalse(updater.runButton.isEnabled || updater.releaseButton.isEnabled)
+      XCTAssertTrue(updater.command.isHidden && updater.copyRow.isHidden)
+      XCTAssertEqual(updater.status.stringValue, "Checking")
+      XCTAssertFalse(updater.checkButton.isEnabled)
+      try await settle(updater)
+      let buttons = try XCTUnwrap(updater.runButton.superview as? NSStackView).arrangedSubviews.compactMap { $0 as? NSButton }
+      XCTAssertEqual(buttons.map(\.title), ["View Release on GitHub", "Check for Updates", "Run in Terminal"])
+      XCTAssertTrue(buttons.allSatisfy { !$0.isHidden && $0.keyEquivalent.isEmpty && $0.bezelColor == nil })
+      XCTAssertEqual(updater.command.stringValue, method.command ?? "")
+      XCTAssertEqual(updater.command.isHidden, method == .unknown)
+      XCTAssertEqual(updater.runButton.isEnabled, method != .unknown)
+      XCTAssertTrue(prepared.isEmpty)
+      guard let command = method.command else {
+        XCTAssertFalse(updater.hint.isHidden)
+        continue
+      }
+      updater.runButton.performClick(nil)
+      let limit = ContinuousClock.now + .seconds(3)
+      while !updater.runButton.isEnabled && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+      XCTAssertEqual(prepared, [command])
+      XCTAssertEqual(updater.copyRow.isHidden, works)
+      XCTAssertFalse(updater.hint.isHidden || updater.command.isHidden)
+    }
+  }
+
+  @MainActor
+  func testRepeatedRunInTerminalNeverOpensASecondTerminal() async throws {
+    _ = NSApplication.shared
+    for works in [true, false] {
+      var prepared = 0, forward = 0
+      let updater = Updater(installed: "0.0.11-rc1", fetch: { try Self.response($0, tag: "v0.0.11") },
+                            open: { _ in XCTFail() }, present: { _ in }, method: .homebrew,
+                            prepare: { _ in prepared += 1; return works },
+                            bringTerminalForward: { forward += 1 })
+      updater.show()
+      try await settle(updater)
+      // A double click, and another click once the terminal is ready.
+      updater.runButton.performClick(nil)
+      updater.runButton.performClick(nil)
+      let limit = ContinuousClock.now + .seconds(3)
+      while !updater.runButton.isEnabled && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+      updater.runButton.performClick(nil)
+      try await Task.sleep(for: .milliseconds(30))
+      XCTAssertEqual(prepared, 1)
+      XCTAssertEqual(forward, works ? 1 : 0)
+      XCTAssertEqual(updater.copyRow.isHidden, works)
+      // The result of a new check may be prepared again.
+      updater.checkButton.performClick(nil)
+      try await settle(updater)
+      updater.runButton.performClick(nil)
+      while prepared < 2 && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+      XCTAssertEqual(prepared, 2)
+    }
+  }
+
+  @MainActor
+  func testAnEarlierPreparationFinishingLateChangesNothing() async throws {
+    _ = NSApplication.shared
+    var waiting: [CheckedContinuation<Bool, Never>] = []
+    let updater = Updater(installed: "0.0.11-rc1", fetch: { try Self.response($0, tag: "v0.0.11") },
+                          open: { _ in }, present: { _ in }, method: .homebrew,
+                          prepare: { _ in await withCheckedContinuation { waiting.append($0) } },
+                          bringTerminalForward: {})
+    func wait(_ condition: () -> Bool) async throws {
+      let limit = ContinuousClock.now + .seconds(3)
+      while !condition() && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+      XCTAssertTrue(condition())
+    }
+    updater.show()
+    try await settle(updater)
+    updater.runButton.performClick(nil)
+    try await wait { waiting.count == 1 }
+    updater.checkButton.performClick(nil)
+    try await settle(updater)
+    updater.runButton.performClick(nil)
+    try await wait { waiting.count == 2 }
+    waiting[0].resume(returning: false)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertFalse(updater.runButton.isEnabled)
+    XCTAssertTrue(updater.copyRow.isHidden && updater.hint.isHidden)
+    waiting[1].resume(returning: true)
+    try await wait { updater.runButton.isEnabled }
+    XCTAssertFalse(updater.hint.isHidden)
+    XCTAssertTrue(updater.copyRow.isHidden)
+  }
+
+  /// Runs a copy of the installer against a stand-in app. Its curl never downloads anything.
+  func testInstallerUpdatesAReleaseCandidateToItsRelease() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let app = root.appendingPathComponent("Chytanka.app"), bin = root.appendingPathComponent("bin")
+    for folder in [app.appendingPathComponent("Contents"), bin] {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = StatusIconTests.resources.deletingLastPathComponent().appendingPathComponent("install.sh")
+    let script = try String(contentsOf: source, encoding: .utf8)
+      .replacingOccurrences(of: "/Applications/Chytanka.app", with: app.path)
+      .replacingOccurrences(of: "/Caskroom/chytanka", with: "/Caskroom/none-" + UUID().uuidString)
+    XCTAssertFalse(script.contains("\"/Applications"))
+    let copy = root.appendingPathComponent("install.sh")
+    try script.write(to: copy, atomically: true, encoding: .utf8)
+    for (name, body) in [("curl", "case \"$*\" in *api.github.com*) echo '\"tag_name\": \"v0.0.11\"' ;; *) exit 1 ;; esac"),
+                         ("pkill", "exit 0"), ("tccutil", "exit 0"), ("open", "exit 0")] {
+      let stub = bin.appendingPathComponent(name)
+      try ("#!/bin/sh\n" + body + "\n").write(to: stub, atomically: true, encoding: .utf8)
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stub.path)
+    }
+    for (candidate, updates) in [("rc1", true), (nil, false)] {
+      var info: [String: Any] = ["CFBundleShortVersionString": "0.0.11"]
+      info[AboutInfo.prereleaseKey] = candidate
+      try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        .write(to: app.appendingPathComponent("Contents/Info.plist"))
+      let process = Process(), output = Pipe()
+      process.executableURL = URL(fileURLWithPath: "/bin/sh")
+      process.arguments = [copy.path, "update"]
+      process.environment = ["PATH": bin.path + ":/usr/bin:/bin", "TMPDIR": NSTemporaryDirectory()]
+      process.standardOutput = output
+      process.standardError = output
+      try process.run()
+      let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+      process.waitUntilExit()
+      XCTAssertEqual(text.contains("Downloading Chytanka v0.0.11"), updates, text)
+      XCTAssertEqual(text.contains("up to date"), !updates, text)
+    }
+  }
+
+  @MainActor
+  func testTerminalScriptNeverSendsReturn() async throws {
+    let rejected = await TerminalLauncher.prepare("true\n")
+    XCTAssertFalse(rejected)
+    XCTAssertTrue(TerminalLauncher.script.contains("newline NO"))
+    XCTAssertFalse(TerminalLauncher.script.contains("do script"))
   }
 }

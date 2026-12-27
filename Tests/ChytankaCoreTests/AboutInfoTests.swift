@@ -3,31 +3,26 @@ import XCTest
 @testable import ChytankaCore
 
 final class AboutInfoTests: XCTestCase {
-  private let en = Locale(identifier: "en_US")
-  private let uk = Locale(identifier: "uk_UA")
-
-  func testCompactBuildDate() {
-    let info = [AboutInfo.buildDateKey: "2026-12-21"]
-    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: en), "21 Dec 2026")
-    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: uk), "21 груд. 2026")
+  func testReleaseCandidateLines() {
+    let info = ["CFBundleShortVersionString": "0.0.11", AboutInfo.prereleaseKey: "rc1",
+                AboutInfo.commitKey: "a1b2c3d", AboutInfo.buildDateKey: "2026-12-04"]
+    XCTAssertEqual(AboutInfo.versionLine(info: info), "Version 0.0.11-rc1 (a1b2c3d)")
+    XCTAssertEqual(AboutInfo.dateLine(info: info), "Released 04 Dec 2026")
+    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: Locale(identifier: "uk")), "Released 04 груд. 2026")
   }
 
-  func testOnlyConfirmedDistributionHasReleaseLabel() {
-    var info = [AboutInfo.buildDateKey: "2024-02-29"]
-    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: en), "29 Feb 2024")
-    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: uk), "29 лют. 2024")
-    info[AboutInfo.distributionDateKey] = "2024-03-01"
-    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: en), "Released 1 Mar 2024")
-    XCTAssertEqual(AboutInfo.dateLine(info: info, locale: uk), "Випущено 1 бер. 2024")
-  }
-
-  func testInvalidReleaseFallsBackOnlyToValidBuildMetadata() {
-    XCTAssertNil(AboutInfo.dateLine(info: [:], locale: en))
+  func testMissingOrMalformedKeysHideTheirPart() {
+    XCTAssertNil(AboutInfo.versionLine(info: [:]))
+    XCTAssertNil(AboutInfo.dateLine(info: [:]))
+    var info: [String: Any] = ["CFBundleShortVersionString": "0.0.11"]
+    XCTAssertEqual(AboutInfo.versionLine(info: info), "Version 0.0.11")
+    for bad in ["", "rc", "rc0", "rc01", "beta", 1] as [Any] {
+      info[AboutInfo.prereleaseKey] = bad
+      info[AboutInfo.commitKey] = bad
+      XCTAssertEqual(AboutInfo.versionLine(info: info), "Version 0.0.11")
+    }
     for bad in ["", "2025-02-29", "2024-3-01", "2024-01-01 extra", 123] as [Any] {
-      var info: [String: Any] = [AboutInfo.distributionDateKey: bad, AboutInfo.buildDateKey: bad]
-      XCTAssertNil(AboutInfo.dateLine(info: info, locale: en))
-      info[AboutInfo.buildDateKey] = "2024-03-01"
-      XCTAssertEqual(AboutInfo.dateLine(info: info, locale: en), "1 Mar 2024")
+      XCTAssertNil(AboutInfo.dateLine(info: [AboutInfo.buildDateKey: bad]))
     }
   }
 }

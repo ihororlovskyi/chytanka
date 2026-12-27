@@ -14,6 +14,9 @@ public final class AgentSummaries {
   private let defaults: UserDefaults
   private var source: DispatchSourceRead?
   private var recent: [Data: TimeInterval] = [:]
+  private var receive: (() -> Bool)?
+  private let masterKey = "chytanka.agents.enabled"
+  private let appKey = "chytanka.enabled"
 
   public init(defaults: UserDefaults) {
     self.defaults = defaults
@@ -21,12 +24,42 @@ public final class AgentSummaries {
 
   public subscript(agent: SummaryAgent) -> Bool {
     get { defaults.bool(forKey: "chytanka.\(agent.argument).enabled") }
-    set { defaults.set(newValue, forKey: "chytanka.\(agent.argument).enabled") }
+    set {
+      // Settle the shared switch first, so it does not follow this change.
+      if defaults.object(forKey: masterKey) == nil { defaults.set(isEnabled, forKey: masterKey) }
+      defaults.set(newValue, forKey: "chytanka.\(agent.argument).enabled")
+    }
   }
 
-  public func listen(home: URL, development: Bool, play: @escaping (SummaryAgent, String) -> Void) throws {
+  /// The switch above all agents. It never changes their own settings. Until it is first
+  /// set, it is on only when some agent was already being read, so an update changes nothing.
+  public var isEnabled: Bool {
+    get { defaults.object(forKey: masterKey) as? Bool ?? SummaryAgent.allCases.contains { self[$0] } }
+    set {
+      defaults.set(newValue, forKey: masterKey)
+      // Drop what has arrived but was not handled yet, so it cannot play after the next On.
+      if !newValue { while receive?() == true {} }
+    }
+  }
+
+  /// The switch of the whole app. It changes no other setting. While it is off, the agents
+  /// are told that nothing is read.
+  public var appIsEnabled: Bool {
+    get { defaults.object(forKey: appKey) as? Bool ?? true }
+    set {
+      defaults.set(newValue, forKey: appKey)
+      if !newValue { while receive?() == true {} }
+    }
+  }
+
+  public func isReading(_ agent: SummaryAgent) -> Bool { appIsEnabled && isEnabled && self[agent] }
+
+  /// `unread` reports a reply whose marked summary the hook could not use. `play` gets the agent,
+  /// the text and a hash of the session, never its real id.
+  public func listen(home: URL, unread: @escaping (SummaryAgent) -> Void = { _ in },
+                     play: @escaping (SummaryAgent, String, String) -> Void) throws {
     let directory = home.appendingPathComponent(".chytanka")
-    let path = directory.appendingPathComponent(development ? "agent-dev.sock" : "agent.sock").path
+    let path = directory.appendingPathComponent("agent.sock").path
     var address = sockaddr_un()
     guard source == nil, path.utf8CString.count <= MemoryLayout.size(ofValue: address.sun_path) else {
       throw POSIXError(.EINVAL)
@@ -50,6 +83,14 @@ public final class AgentSummaries {
       close(lock)
       throw POSIXError(.EIO)
     }
+    // macOS holds only 4 KB of datagrams by default, two long summaries. Several agents can
+    // finish at once, and the hooks never wait for long.
+    var capacity: Int32 = 1 << 20
+    guard setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &capacity, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+      close(fd)
+      close(lock)
+      throw POSIXError(.EIO)
+    }
     address.sun_family = sa_family_t(AF_UNIX)
     address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
     withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
@@ -70,7 +111,8 @@ public final class AgentSummaries {
       unlink(path)
       close(lock)
     }
-    reader.setEventHandler { [weak self] in
+    // Handles one datagram. Returns false when none is waiting.
+    let receive: () -> Bool = { [weak self] in
       var bytes = [UInt8](repeating: 0, count: 2049)
       // A one-byte request asks for this agent's live switch before a prompt.
       var peer = sockaddr_un()
@@ -80,25 +122,33 @@ public final class AgentSummaries {
           recvfrom(fd, &bytes, bytes.count, 0, $0, &size)
         }
       }
+      guard count >= 0 else { return false }
       if count == 1, let self, let agent = SummaryAgent(rawValue: bytes[0]),
          size > 2, size <= MemoryLayout<sockaddr_un>.size {
-        var state: UInt8 = self[agent] ? 1 : 0
+        var state: UInt8 = self.isReading(agent) ? 1 : 0
         _ = withUnsafePointer(to: peer) { ptr in
           ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
             sendto(fd, &state, 1, 0, $0, size)
           }
         }
-        return
+        return true
       }
-      guard let self, (34...2048).contains(count), let agent = SummaryAgent(rawValue: bytes[0]) else { return }
-      // One agent byte + SHA-256 of the session and turn + bounded UTF-8 speech.
+      if count == 2, let self, let agent = SummaryAgent(rawValue: bytes[0]) {
+        if self.isReading(agent) { unread(agent) }
+        return true
+      }
+      guard let self, (34...2048).contains(count), let agent = SummaryAgent(rawValue: bytes[0]) else { return true }
+      // One agent byte + 8 bytes of the session hash + 24 of the turn hash + bounded UTF-8 speech.
       let key = Data(bytes.prefix(33))
       let now = ProcessInfo.processInfo.systemUptime
       self.recent = self.recent.filter { now - $0.value < 60 }
-      guard self.recent.updateValue(now, forKey: key) == nil, self[agent],
-            let text = String(bytes: bytes[33..<count], encoding: .utf8), text.count <= 600 else { return }
-      play(agent, text)
+      guard self.recent.updateValue(now, forKey: key) == nil, self.isReading(agent),
+            let text = String(bytes: bytes[33..<count], encoding: .utf8), text.count <= 600 else { return true }
+      play(agent, text, bytes[1..<9].map { String(format: "%02x", $0) }.joined())
+      return true
     }
+    self.receive = receive
+    reader.setEventHandler { while receive() {} }
     source = reader
     reader.resume()
   }

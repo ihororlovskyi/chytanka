@@ -10,6 +10,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   enum Voice: Sendable {
     case local(identifier: String?)
     case cloud(OpenAIVoice)
+    /// Audio made on this Mac by something other than the system synthesizer.
+    case generated(@Sendable (String) async throws -> Data)
   }
 
   private enum Prepared: Sendable {
@@ -18,7 +20,13 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   }
 
   private let synthesizer = AVSpeechSynthesizer()
-  private let audio: @Sendable (String, OpenAIVoice) async throws -> Data
+  /// The last argument marks an agent summary, whose request must never ask the user anything.
+  private let audio: @Sendable (String, OpenAIVoice, Bool) async throws -> Data
+  private let startLimit: @Sendable () async throws -> Void
+  /// Whether any audio of the current reading has started.
+  private var hasSounded = false
+  /// How many cloud sentences of the current reading were heard to the end.
+  private(set) var finishedSentences = 0
   private let startPlayer: (AVAudioPlayer) -> Bool
   private let pausePlayer: (AVAudioPlayer) -> Bool
   private let pauseSpeech: (AVSpeechSynthesizer) -> Bool
@@ -31,6 +39,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private(set) var activeCloudVoice: OpenAIVoice?
   private var cloudPlayer: AVAudioPlayer?
   private var currentUtterance: AVSpeechUtterance?
+  private let speechIsSounding: (AVSpeechSynthesizer) -> Bool
+  private let playerIsSounding: (AVAudioPlayer) -> Bool
   /// Resumed when the sentence the reading pipeline is playing ends or is stopped.
   private var playbackFinished: CheckedContinuation<Void, Error>?
   private(set) var completed = false
@@ -46,8 +56,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   var onAudioStart: (() -> Void)?
 
   init(
-    audio: @escaping @Sendable (String, OpenAIVoice) async throws -> Data = {
-      try await OpenAIReader.audio(for: $0, voice: $1)
+    audio: @escaping @Sendable (String, OpenAIVoice, Bool) async throws -> Data = {
+      try await OpenAIReader.audio(for: $0, voice: $1, quiet: $2)
+    },
+    // How long a summary may wait for its first cloud audio before a local voice takes it.
+    startLimit: @escaping @Sendable () async throws -> Void = {
+      try await Task.sleep(for: .seconds(15), clock: .suspending)
     },
     startPlayer: @escaping (AVAudioPlayer) -> Bool = { $0.play() },
     pausePlayer: @escaping (AVAudioPlayer) -> Bool = {
@@ -58,9 +72,14 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     },
     pauseSpeech: @escaping (AVSpeechSynthesizer) -> Bool = { $0.pauseSpeaking(at: .immediate) },
     resumeSpeech: @escaping (AVSpeechSynthesizer) -> Bool = { $0.continueSpeaking() },
-    enqueue: @escaping (AVSpeechSynthesizer, AVSpeechUtterance) -> Void = { $0.speak($1) }
+    enqueue: @escaping (AVSpeechSynthesizer, AVSpeechUtterance) -> Void = { $0.speak($1) },
+    speechIsSounding: @escaping (AVSpeechSynthesizer) -> Bool = { $0.isSpeaking },
+    playerIsSounding: @escaping (AVAudioPlayer) -> Bool = { $0.isPlaying }
   ) {
+    self.speechIsSounding = speechIsSounding
+    self.playerIsSounding = playerIsSounding
     self.audio = audio
+    self.startLimit = startLimit
     self.startPlayer = startPlayer
     self.pausePlayer = pausePlayer
     self.pauseSpeech = pauseSpeech
@@ -75,6 +94,13 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   }
 
   private(set) var isPaused = false
+
+  /// An output it waits for has gone quiet without saying so, for example after a device change.
+  var isStalled: Bool {
+    guard !isPaused else { return false }
+    if currentUtterance != nil && !speechIsSounding(synthesizer) { return true }
+    return cloudPlayer.map { !playerIsSounding($0) } ?? false
+  }
   private var pausedPlayer = false
   private var pausedSpeech = false
   private var speechStarted = false
@@ -128,19 +154,33 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
   /// Reads `sentences` in order, preparing the next one while the current one plays.
   func read(_ sentences: AsyncThrowingStream<String, Error>, voice: Voice, speed: ReadingSpeed,
+            summary: Bool = false,
+            // Takes a failed reading over before anything else reacts to its end.
+            recover: ((Error) -> Bool)? = nil,
             onError: @escaping (Error) -> Void) {
     stop()
+    hasSounded = false
+    finishedSentences = 0
     let prepare: @Sendable (String) async throws -> Prepared
     switch voice {
     case .local:
       let transliterator = transliterator
       prepare = { .text(transliterator.transliterate(text: $0)) }
-    case .cloud(let cloud):
-      activeCloudVoice = cloud
-      prepare = { [weak self, audio] sentence in
+    case .generated(let generate):
+      let transliterator = transliterator
+      prepare = { [weak self] sentence in
         guard let self else { throw CancellationError() }
         try await self.waitForResume()
-        return .audio(try await audio(sentence, cloud))
+        return .audio(try await generate(transliterator.transliterate(text: sentence)))
+      }
+    case .cloud(let cloud):
+      activeCloudVoice = cloud
+      prepare = { [weak self, audio, startLimit] sentence in
+        guard let self else { throw CancellationError() }
+        try await self.waitForResume()
+        let request: @Sendable () async throws -> Data = { try await audio(sentence, cloud, summary) }
+        guard summary, await !self.hasSounded else { return .audio(try await request()) }
+        return .audio(try await Self.first(of: request, within: startLimit))
       }
     }
     readingTask = Task { [weak self] in
@@ -158,10 +198,36 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       self.completed = finished
       self.readingTask = nil
       self.activeCloudVoice = nil
+      if let failure, recover?(failure) == true { return }
       self.onActivityChange?()
       if let failure { onError(failure) }
     }
     onActivityChange?()
+  }
+
+  struct StartTimeout: Error {}
+
+  /// The request's answer, unless the limit passes first. The loser is cancelled and not
+  /// waited for, so a request that ignores cancellation cannot hold the queue.
+  private nonisolated static func first(of request: @escaping @Sendable () async throws -> Data,
+                                        within limit: @escaping @Sendable () async throws -> Void) async throws -> Data {
+    let (results, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
+    let answer = Task {
+      do {
+        continuation.yield(try await request())
+        continuation.finish()
+      } catch { continuation.finish(throwing: error) }
+    }
+    let timer = Task {
+      do { try await limit() } catch { return }
+      continuation.finish(throwing: StartTimeout())
+    }
+    defer {
+      answer.cancel()
+      timer.cancel()
+    }
+    for try await data in results { return data }
+    throw CancellationError()
   }
 
   func playCloudAudio(_ audio: Data, speed: ReadingSpeed) throws {
@@ -172,6 +238,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       player.rate = speed.multiplier
     }
     guard startPlayer(player) else { throw PlaybackFailure() }
+    hasSounded = true
     cloudPlayer = player
   }
 
@@ -193,6 +260,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         onActivityChange?()
         onAudioStart?()
       }
+      finishedSentences += 1
     }
   }
 

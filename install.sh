@@ -10,6 +10,8 @@ REPO="ihororlovskyi/chytanka"
 APP="/Applications/Chytanka.app"
 BUNDLE_ID="com.ihororlovskyi.chytanka"
 COMMAND=${1:-install}
+# The app can run this script from its own bundle, which an update replaces.
+cd /
 
 if [ -d /opt/homebrew/Caskroom/chytanka ] || [ -d /usr/local/Caskroom/chytanka ]; then
   echo "Chytanka is managed by Homebrew. Use:" >&2
@@ -33,6 +35,11 @@ latest_version() {
     | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p'
 }
 
+# The code requirement macOS stores with a permission. Empty when there is no app.
+requirement() {
+  codesign -dr - "$1" 2>/dev/null | sed -n 's/^.*designated => //p'
+}
+
 install_version() {
   VERSION=$1
   # The first six releases used bare tags. Keep explicit numeric installs working.
@@ -48,16 +55,23 @@ install_version() {
     "https://github.com/$REPO/releases/download/$VERSION/Chytanka-$VERSION.zip"
   ditto -x -k "$TMP/Chytanka.zip" "$TMP"
 
+  REQUIREMENT=$(requirement "$APP")
   pkill -x chytanka 2>/dev/null || true
   rm -rf "$APP"
   ditto "$TMP/Chytanka.app" "$APP"
   xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
 
-  # Each release has a new ad-hoc signature, so an old Accessibility grant no longer applies.
-  tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1 || true
+  # The Accessibility grant applies only while the new copy meets the requirement of the old one.
+  # An ad-hoc signature is new in every build, so there the old grant is of no use.
+  if [ -n "$REQUIREMENT" ] && codesign --verify -R="$REQUIREMENT" "$APP" 2>/dev/null; then
+    NEXT="Its Accessibility permission stays."
+  else
+    tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1 || true
+    NEXT="Allow it in System Settings → Privacy & Security → Accessibility."
+  fi
 
   open "$APP"
-  echo "Installed Chytanka $VERSION. Allow it in System Settings → Privacy & Security → Accessibility."
+  echo "Installed Chytanka $VERSION. $NEXT"
 }
 
 case "$COMMAND" in
@@ -76,7 +90,10 @@ case "$COMMAND" in
       exit 1
     fi
     CURRENT=$(installed_version)
-    if [ -n "$CURRENT" ] && ! is_newer "$VERSION" "$CURRENT"; then
+    # A release candidate has the number of its release, which is still an update for it.
+    CANDIDATE=$(/usr/libexec/PlistBuddy -c "Print :AppPrerelease" "$APP/Contents/Info.plist" 2>/dev/null || true)
+    if [ -n "$CURRENT" ] && ! is_newer "$VERSION" "$CURRENT" &&
+      ! { [ -n "$CANDIDATE" ] && [ "${VERSION#v}" = "$CURRENT" ]; }; then
       echo "Chytanka $CURRENT is up to date (latest release: $VERSION)."
       exit 0
     fi
