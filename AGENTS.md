@@ -7,8 +7,9 @@ the app is in `Sources/chytanka`, the logic without a user interface in `Sources
 
 1. Before a commit run what CI runs: `swift test` and
    `plutil -lint Resources/Info.plist Resources/uk.lproj/Localizable.strings`.
-1. To try a change, run `scripts/dev-app.sh`: it builds and opens a separate Chytanka Dev app.
-   `scripts/build-app.sh` without `--archive` resets the Accessibility permission of the installed
+1. To try a change, ask the user to quit the installed Chytanka, since both apps register the same
+   Control-Escape shortcut, then run `scripts/dev-app.sh`: it builds and opens a separate Chytanka Dev
+   app. `scripts/build-app.sh` without `--archive` resets the Accessibility permission of the installed
    Chytanka, so do not run it unless the user asks.
 1. `README.md` and `README.uk.md` say the same in two languages: change both.
 1. The version is in `package.json` and twice in `Resources/Info.plist`: change all three together.
