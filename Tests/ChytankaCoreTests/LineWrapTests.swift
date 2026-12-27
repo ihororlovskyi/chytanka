@@ -51,5 +51,6 @@ final class LineWrapTests: XCTestCase {
       Новий рядок
       """)
     for same in ["", "Один рядок.", "яблука\nгруші\nсливи", "Далі\nкінець"] { XCTAssertEqual(LineWrap.joined(same), same) }
+    XCTAssertEqual(LineWrap.joined("  яблука\n  груші\n  сливи"), "яблука\nгруші\nсливи")
   }
 }

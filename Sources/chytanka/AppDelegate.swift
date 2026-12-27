@@ -169,6 +169,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     guard SelectionReader.isTrusted(prompt: false) else { return }
     NSWorkspace.shared.notificationCenter.removeObserver(self, name: NSWorkspace.didActivateApplicationNotification, object: nil)
     watchChord()
+    // A reading that began before the grant watches Escape in our own windows only.
+    if escape.isActive {
+      escape.isActive = false
+      escape.isActive = true
+    }
   }
 
   private func configurePlayback(home: URL) {

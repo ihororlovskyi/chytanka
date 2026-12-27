@@ -33,7 +33,10 @@ public enum LineWrap {
     let word = content.prefix { !$0.isWhitespace }
     if width >= minimumWidth, previous.count + 1 + word.count > width { return true }
     // A selection can start in the middle of a line, so the length of the first one says nothing.
-    return isFirst && (width >= minimumWidth || line.first?.isWhitespace == true)
+    // Short lines tell this only by an indent that the first one lacks.
+    return isFirst && (width >= minimumWidth || indent(line) > indent(previous))
       && (start.isLowercase || previous.hasSuffix(","))
   }
+
+  private static func indent(_ line: String) -> Int { line.prefix(while: \.isWhitespace).count }
 }
