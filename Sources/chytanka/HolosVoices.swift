@@ -50,6 +50,9 @@ struct HolosPaths: Sendable, Equatable {
     let config = model + "/config.json", voices = model + "/voices.npz"
     for path in [python, runtime + "/stanza", config, model + "/model.safetensors", voices, script]
     where !FileManager.default.fileExists(atPath: path) { return .missing(path) }
+    // Real folders at these very paths: a link on the way could be pointed elsewhere after this check.
+    // Only /tmp and /var, links of macOS itself, are allowed for.
+    for path in [runtime, model] where ![path, "/private" + path].contains(Self.real(path)) { return .incompatible(path) }
     // The package is code that this app starts, so nobody else may be able to change it.
     for path in [runtime, model] where !Self.isPrivate(path) { return .unsafe(path) }
     // Everything is inside the package, not a link to a Python or a model elsewhere: the process may

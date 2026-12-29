@@ -226,6 +226,10 @@ final class HolosVoicesTests: XCTestCase {
     try FileManager.default.removeItem(atPath: file)
     try FileManager.default.createSymbolicLink(atPath: file, withDestinationPath: linked.model + "/model.safetensors")
     XCTAssertEqual(weights.problem, .incompatible(file))
+    let moved = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+    defer { try? FileManager.default.removeItem(atPath: moved) }
+    try FileManager.default.createSymbolicLink(atPath: moved, withDestinationPath: try package().model)
+    XCTAssertEqual(HolosPaths(runtime: moved, model: moved, script: moved, fixedPresets: []).problem, .incompatible(moved))
     let broken = try package(presets: nil)
     XCTAssertEqual(broken.problem, .incompatible(broken.model + "/voices.npz"))
 
