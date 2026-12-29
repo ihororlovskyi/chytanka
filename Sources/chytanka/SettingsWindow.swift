@@ -1,10 +1,10 @@
 import AppKit
 import ChytankaCore
 
-/// One window with two tabs, General and Voices. Agent Summaries is a second screen of General.
+/// One window with three tabs: General, Voices and Agents.
 @MainActor
 final class SettingsWindow: NSWindow, NSToolbarDelegate {
-  enum Page { case main, agents, voices }
+  enum Page: String, CaseIterable { case general, voices, agents }
 
   struct AgentControls {
     let read: NSButton
@@ -20,27 +20,19 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   let speedValue = NSTextField(labelWithString: "")
   let translation = SettingsWindow.checkbox(String(localized: "Translate English Selections"))
   let summaries = NSSwitch()
-  let agentsRow = SettingsLinkRow(title: String(localized: "Agents & Voices"),
-                                  subtitle: SummaryAgent.allCases.map(\.name).joined(separator: ", "))
   let sessionVoices = SettingsWindow.checkbox(String(localized: "Random Voice for Each Session"))
   let agents: [SummaryAgent: AgentControls]
   let keyNotice = NSTextField(wrappingLabelWithString: "")
   let allowKey = NSButton(title: String(localized: "Allow Access…"), target: nil, action: nil)
   private lazy var keyRow = NSStackView(views: [keyNotice, allowKey])
   let summariesUnavailable = NSTextField(labelWithString: String(localized: "Summary playback unavailable"))
-  let back = NSButton(image: NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil) ?? NSImage(),
-                      target: nil, action: nil)
 
-  private let backAccessory = NSTitlebarAccessoryViewController()
-  private lazy var mainScreen = makeMainScreen()
+  private lazy var generalScreen = makeGeneralScreen()
   private lazy var agentsScreen = makeAgentsScreen()
   let voicesPane = VoicesPane(width: SettingsWindow.width)
-  private(set) var page = Page.main
-  var showsAgents: Bool { page == .agents }
+  private(set) var page = Page.general
   /// Called when the Voices tab opens.
   var onShowVoices: (() -> Void)?
-
-  private static let generalTab = NSToolbarItem.Identifier("general"), voicesTab = NSToolbarItem.Identifier("voices")
 
   private static let width: CGFloat = 440
   private static let controlWidth: CGFloat = 215
@@ -71,30 +63,22 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     speedValue.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
     speedValue.setAccessibilityElement(false)
     summaries.setAccessibilityLabel(String(localized: "Agent Summaries"))
-    agentsRow.button.target = self
-    agentsRow.button.action = #selector(openAgents)
-
-    back.isBordered = false
-    back.target = self
-    back.action = #selector(openMain)
-    back.setAccessibilityLabel(String(localized: "Back"))
-    back.toolTip = String(localized: "Back")
-    back.frame = NSRect(x: 0, y: 0, width: 32, height: 28)
-    backAccessory.view = back
-    backAccessory.layoutAttribute = .left
+    summariesUnavailable.textColor = .secondaryLabelColor
+    summariesUnavailable.isHidden = true
+    title = String(localized: "Chytanka Settings")
     let tabs = NSToolbar(identifier: "settings")
     tabs.delegate = self
     tabs.allowsUserCustomization = false
     tabs.displayMode = .iconAndLabel
     toolbar = tabs
     toolbarStyle = .preference
-    show(agents: false)
+    show(.general)
     center()
   }
 
   /// One quiet line under Voice while the voices of a cloud provider cannot be used.
   func show(keyAccess: CloudKey.Access, provider: CloudProvider) {
-    _ = mainScreen
+    _ = generalScreen
     switch keyAccess {
     case .denied: keyNotice.stringValue = String(format: String(localized: "%@ key needs access. Summaries use a local voice for now."), provider.name)
     case .missing: keyNotice.stringValue = String(format: String(localized: "No %@ key. Summaries use a local voice for now."), provider.name)
@@ -103,7 +87,13 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     keyRow.isHidden = keyAccess == .unknown || keyAccess == .ready
     // A missing key is added from the Voice list; there is nothing to allow.
     allowKey.isHidden = keyAccess != .denied
-    if page == .main { show(.main) }
+    if page == .general { show(.general) }
+  }
+
+  func show(summariesAvailable: Bool) {
+    guard summariesUnavailable.isHidden != summariesAvailable else { return }
+    summariesUnavailable.isHidden = summariesAvailable
+    if page == .agents { show(.agents) }
   }
 
   func select(_ value: ReadingSpeed) {
@@ -114,51 +104,49 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
 
   var selectedSpeed: ReadingSpeed { ReadingSpeed.allCases[speed.integerValue] }
 
-  @objc private func openAgents() { show(agents: true) }
-  @objc private func openMain() { show(agents: false) }
+  @objc private func openTab(_ sender: NSToolbarItem) {
+    if let page = Page(rawValue: sender.itemIdentifier.rawValue) { show(page) }
+  }
 
-  @objc private func openVoices() { show(.voices) }
-
-  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.generalTab, Self.voicesTab] }
-  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.generalTab, Self.voicesTab] }
-  func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.generalTab, Self.voicesTab] }
+  private var tabs: [NSToolbarItem.Identifier] { Page.allCases.map { .init($0.rawValue) } }
+  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { tabs }
+  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { tabs }
+  func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { tabs }
 
   func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
                willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-    let item = NSToolbarItem(itemIdentifier: identifier), general = identifier == Self.generalTab
-    item.label = general ? String(localized: "General") : String(localized: "Voices")
-    item.image = NSImage(systemSymbolName: general ? "gearshape" : "waveform", accessibilityDescription: nil)
+    guard let page = Page(rawValue: identifier.rawValue) else { return nil }
+    let (label, symbol) = switch page {
+    case .general: (String(localized: "General"), "gearshape")
+    case .voices: (String(localized: "Voices"), "waveform")
+    case .agents: (String(localized: "Agents"), "terminal")
+    }
+    let item = NSToolbarItem(itemIdentifier: identifier)
+    item.label = label
+    item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     item.target = self
-    item.action = general ? #selector(openMain) : #selector(openVoices)
+    item.action = #selector(openTab(_:))
     return item
   }
 
-  func show(agents: Bool) { show(agents ? .agents : .main) }
-
   func show(_ page: Page) {
-    let agents = page == .agents, opened = page == .voices && self.page != .voices
+    let opened = page == .voices && self.page != .voices
     self.page = page
-    toolbar?.selectedItemIdentifier = page == .voices ? Self.voicesTab : Self.generalTab
-    title = agents ? String(localized: "Agent Summaries") : String(localized: "Chytanka Settings")
-    if let index = titlebarAccessoryViewControllers.firstIndex(of: backAccessory) {
-      if !agents { removeTitlebarAccessoryViewController(at: index) }
-    } else if agents {
-      addTitlebarAccessoryViewController(backAccessory)
-    }
+    toolbar?.selectedItemIdentifier = .init(page.rawValue)
     let content: NSView = switch page {
-    case .main: mainScreen
-    case .agents: agentsScreen
+    case .general: generalScreen
     case .voices: voicesPane
+    case .agents: agentsScreen
     }
     let top = frame.maxY
     contentView = content
     setContentSize(content.fittingSize)
-    // Keep the title bar in place when the two screens differ in height.
+    // Keep the title bar in place when the tabs differ in height.
     if isVisible { setFrameTopLeftPoint(NSPoint(x: frame.minX, y: top)) }
     if opened { onShowVoices?() }
   }
 
-  private func makeMainScreen() -> NSView {
+  private func makeGeneralScreen() -> NSView {
     keyNotice.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     keyNotice.textColor = .secondaryLabelColor
     keyNotice.isSelectable = false
@@ -174,21 +162,21 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
       Self.section(String(localized: "General"), [
         Self.row(Self.label(String(localized: "Enabled")), enabled),
         Self.row(loginLabel, login),
+        Self.row(Self.label(String(localized: "Translate English Selections")), translation),
       ]),
       Self.section(String(localized: "Voice"), [
         Self.row(Self.label(String(localized: "Voice")), voice),
         Self.row(Self.label(String(localized: "Reading Speed")), speedControls),
-        Self.row(Self.label(String(localized: "Translate English Selections")), translation),
       ]),
       keyRow,
-      Self.section(nil, [Self.row(Self.label(String(localized: "Agent Summaries"), bold: true), summaries), agentsRow]),
     ])
   }
 
   private func makeAgentsScreen() -> NSView {
-    summariesUnavailable.textColor = .secondaryLabelColor
-    summariesUnavailable.isHidden = true
-    let shared = Self.section(nil, [Self.row(Self.label(String(localized: "Random Voice for Each Session")), sessionVoices)])
+    let shared = Self.section(nil, [
+      Self.row(Self.label(String(localized: "Agent Summaries"), bold: true), summaries),
+      Self.row(Self.label(String(localized: "Random Voice for Each Session")), sessionVoices),
+    ])
     let sections = SummaryAgent.allCases.compactMap { agent in
       agents[agent].map { controls in
         controls.voice.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
@@ -220,6 +208,12 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   }
 
   static func section(_ header: String?, _ rows: [NSView]) -> NSView {
+    let title = header.map { label($0, bold: true) }
+    title?.textColor = .secondaryLabelColor
+    return section(titled: title, rows)
+  }
+
+  static func section(titled title: NSView?, _ rows: [NSView]) -> NSView {
     let stack = NSStackView()
     stack.orientation = .vertical
     stack.spacing = 0
@@ -252,9 +246,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
       stack.topAnchor.constraint(equalTo: content.topAnchor),
       stack.bottomAnchor.constraint(equalTo: content.bottomAnchor),
     ])
-    guard let header else { return card }
-    let title = label(header, bold: true)
-    title.textColor = .secondaryLabelColor
+    guard let title else { return card }
     let group = NSStackView(views: [title, card])
     group.orientation = .vertical
     group.alignment = .leading
@@ -280,58 +272,6 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
       return true
     }
     return super.performKeyEquivalent(with: event)
-  }
-}
-
-/// A row that opens another screen. The button covers the whole row, so the row is one
-/// element for the mouse, the keyboard and VoiceOver.
-@MainActor
-final class SettingsLinkRow: NSView {
-  let button = NSButton(title: "", target: nil, action: nil)
-  private let title: NSTextField
-  private let subtitle: NSTextField
-  private let chevron = NSImageView(image: NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil) ?? NSImage())
-
-  init(title: String, subtitle: String) {
-    self.title = NSTextField(labelWithString: title)
-    self.subtitle = NSTextField(labelWithString: subtitle)
-    super.init(frame: .zero)
-    self.subtitle.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-    let texts = NSStackView(views: [self.title, self.subtitle])
-    texts.orientation = .vertical
-    texts.alignment = .leading
-    texts.spacing = 2
-    button.isTransparent = true
-    button.setAccessibilityLabel(title + ", " + subtitle)
-    for view in [self.title, self.subtitle, chevron] { view.setAccessibilityElement(false) }
-    for view in [texts, chevron, button] {
-      view.translatesAutoresizingMaskIntoConstraints = false
-      addSubview(view)
-    }
-    NSLayoutConstraint.activate([
-      texts.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-      texts.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-      texts.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
-      chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-      chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
-      button.leadingAnchor.constraint(equalTo: leadingAnchor),
-      button.trailingAnchor.constraint(equalTo: trailingAnchor),
-      button.topAnchor.constraint(equalTo: topAnchor),
-      button.bottomAnchor.constraint(equalTo: bottomAnchor),
-    ])
-    isEnabled = true
-  }
-
-  required init?(coder: NSCoder) { nil }
-
-  var isEnabled: Bool {
-    get { button.isEnabled }
-    set {
-      button.isEnabled = newValue
-      title.textColor = newValue ? .labelColor : .disabledControlTextColor
-      subtitle.textColor = newValue ? .secondaryLabelColor : .disabledControlTextColor
-      chevron.contentTintColor = newValue ? .secondaryLabelColor : .disabledControlTextColor
-    }
   }
 }
 

@@ -70,7 +70,7 @@ extension AppDelegate {
     }
     groups.append(holosGroup)
     let hint = !sessionVoices.isEnabled
-      ? String(localized: "Checked voices take part in Random Voice for Each Session, which is off. Turn it on in General → Agents & Voices.")
+      ? String(localized: "Checked voices take part in Random Voice for Each Session, which is off. Turn it on in Agents.")
       : readyVoices.isEmpty
         ? String(localized: "No checked voice is ready, so each agent is read with its own voice.")
         : String(localized: "Each agent session gets one of the checked voices and keeps it until it ends.")

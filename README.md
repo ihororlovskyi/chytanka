@@ -95,7 +95,7 @@ sent for translation; with the setting off, nothing is sent for translation.
 
 ## Agent summaries
 
-Turn on **Settings… → Agent Summaries**, open **Agents & Voices** and choose **Manage Connection…** for Claude Code,
+Turn on **Settings… → Agents → Agent Summaries** and choose **Manage Connection…** for Claude Code,
 Codex CLI or Pi. Review the proposed file and commands.
 Choose **Connect**, then enable reading for that agent. All three switches start
 off. Connecting and disconnecting work in the app without editing JSON.
@@ -153,7 +153,7 @@ and put it before the usual font of the terminal. In the settings of VS Code:
 All three integrations use the default client configuration directories and
 `/usr/bin/python3`. The adapter takes up to 600 characters from
 `last_assistant_message` without opening a transcript. **Voice** sets the
-default for manual reading and all three agents. In **Agent Summaries**, open
+default for manual reading and all three agents. In **Settings… → Agents**, open
 **Claude Code · Voice**, **Codex CLI · Voice** or **Pi · Voice** to choose a different voice
 for just that agent. Choose **Use Default Voice** to follow future changes
 to the default. If an explicitly selected local voice becomes unavailable,
@@ -168,7 +168,7 @@ Disconnect and reconnect an agent connected before v0.0.12, so that it reports t
 session. Without that its voice becomes free only when other sessions need it.
 
 **Settings… → Voices** lists all voices by provider. Check a voice to include it in the random
-selection and press the triangle to hear it. At first only the Apple voices are checked. A voice of OpenAI or Gemini
+selection, or check the title of a provider to include all its voices. Press the triangle to hear a voice. At first only the Apple voices are checked. A voice of OpenAI or Gemini
 joins when you check it and confirm that summaries may be sent to that provider, and it is picked only while its
 key can be used. A voice you uncheck can still be chosen by hand. When no checked voice is ready, each agent is
 read with its own voice. A sample of an OpenAI or Gemini voice sends one fixed sentence and uses API credits.
@@ -298,9 +298,10 @@ Pronunciations come from the
 ## Versioning
 
 Increment only the patch number for each release. Keep `CFBundleShortVersionString`
-numeric (`0.0.N`). About and new Git tags use a single lowercase `v` (`v0.0.N`).
-Leave existing tags unchanged. The installer expects `Chytanka-v0.0.N.zip` for a
-`v0.0.N` tag.
+numeric (`0.0.N`). The app shows the version with a lowercase `v` (`v0.0.N`).
+Leave existing tags unchanged. From v0.0.12 the installer finds a release by a tag with or without
+the `v`. Tag v0.0.12 itself with the `v`: copies from v0.0.7 to v0.0.11 look only for such a tag. The archive
+is always `Chytanka-v0.0.N.zip`.
 
 Run `./scripts/build-app.sh --archive` to package a signed local ZIP.
 `./scripts/build-app.sh --rc 1` builds release candidate 1 of a clean commit into

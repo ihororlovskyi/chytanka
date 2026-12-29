@@ -41,18 +41,32 @@ requirement() {
 }
 
 install_version() {
-  VERSION=$1
-  # The first six releases used bare tags. Keep explicit numeric installs working.
-  case "$VERSION" in
-    0.0.[1-6]|0.0.6-rc.1) ;;
-    0.0.[0-9]*) VERSION="v$VERSION" ;;
+  # $1 is a tag of GitHub or a number with or without a v. The tag may have the other form.
+  NUMBER=${1#v}
+  ASSET=v$NUMBER
+  case "$NUMBER" in
+    0.0.[1-6]|0.0.6-rc.1) TAGS=$NUMBER ASSET=$NUMBER ;;
+    0.0.[7-9]|0.0.1[0-2]) TAGS=v$NUMBER ;;
+    "$1") TAGS="$1 v$1" ;;
+    *) TAGS="$1 $NUMBER" ;;
   esac
   TMP=$(mktemp -d)
   trap 'rm -rf "$TMP"' EXIT
 
-  echo "Downloading Chytanka $VERSION"
-  curl -fsSL -o "$TMP/Chytanka.zip" \
-    "https://github.com/$REPO/releases/download/$VERSION/Chytanka-$VERSION.zip"
+  echo "Downloading Chytanka v$NUMBER"
+  FOUND=
+  for TAG in $TAGS; do
+    if curl -fsSL -o "$TMP/Chytanka.zip" \
+      "https://github.com/$REPO/releases/download/$TAG/Chytanka-$ASSET.zip" 2>>"$TMP/errors"; then
+      FOUND=1
+      break
+    fi
+  done
+  if [ -z "$FOUND" ]; then
+    cat "$TMP/errors" >&2
+    echo "Could not download Chytanka v$NUMBER" >&2
+    exit 1
+  fi
   ditto -x -k "$TMP/Chytanka.zip" "$TMP"
 
   REQUIREMENT=$(requirement "$APP")
@@ -71,7 +85,7 @@ install_version() {
   fi
 
   open "$APP"
-  echo "Installed Chytanka $VERSION. $NEXT"
+  echo "Installed Chytanka v$NUMBER. $NEXT"
 }
 
 case "$COMMAND" in

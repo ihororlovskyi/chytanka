@@ -29,7 +29,7 @@ final class VoicesPane: NSView {
 
   let hint = NSTextField(wrappingLabelWithString: "")
   private(set) var controls: [String: Controls] = [:]
-  /// The checkbox above a long group.
+  /// The checkbox before the title of a group.
   private(set) var allButtons: [String: NSButton] = [:]
   private(set) var setupButtons: [String: NSButton] = [:]
   private(set) var groups: [VoiceGroup] = []
@@ -92,8 +92,6 @@ final class VoicesPane: NSView {
     }
   }
 
-  private static let longGroup = 9
-
   private static func layout(_ groups: [VoiceGroup]) -> [[String?]] {
     groups.map { [$0.title, $0.status, $0.note, $0.setup] + $0.voices.flatMap { [$0.identifier, $0.name] } }
   }
@@ -133,14 +131,6 @@ final class VoicesPane: NSView {
       controls[voice.identifier] = Controls(include: include, play: play)
       return SettingsWindow.row(include, play, height: 30)
     }
-    if group.voices.count >= Self.longGroup {
-      let all = NSButton(checkboxWithTitle: String(localized: "All Voices"), target: self, action: #selector(includeAll(_:)))
-      all.allowsMixedState = true
-      all.identifier = NSUserInterfaceItemIdentifier(group.title)
-      all.setAccessibilityLabel(group.title + ", " + all.title)
-      allButtons[group.title] = all
-      rows.insert(SettingsWindow.row(all, NSView(), height: 30), at: 0)
-    }
     if let note = group.note {
       let label = NSTextField(wrappingLabelWithString: note)
       label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -157,7 +147,18 @@ final class VoicesPane: NSView {
       setupButtons[group.title] = button
       rows.append(SettingsWindow.row(button, NSView(), height: 40))
     }
-    return SettingsWindow.section(group.title + (group.status.map { " - " + $0 } ?? ""), rows)
+    let title = group.title + (group.status.map { " - " + $0 } ?? "")
+    if group.voices.isEmpty { return SettingsWindow.section(title, rows) }
+    let all = NSButton(checkboxWithTitle: "", target: self, action: #selector(includeAll(_:)))
+    all.attributedTitle = NSAttributedString(string: title, attributes: [
+      .font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.secondaryLabelColor,
+    ])
+    all.allowsMixedState = true
+    all.identifier = NSUserInterfaceItemIdentifier(group.title)
+    all.toolTip = String(localized: "All Voices")
+    all.setAccessibilityLabel(title + ", " + String(localized: "All Voices"))
+    allButtons[group.title] = all
+    return SettingsWindow.section(titled: all, rows)
   }
 
   @objc private func include(_ sender: NSButton) {

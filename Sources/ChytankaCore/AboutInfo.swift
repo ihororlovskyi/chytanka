@@ -15,7 +15,7 @@ public enum AboutInfo {
   }
 
   public static func versionLine(info: [String: Any]) -> String? {
-    guard let version = version(in: info) else { return nil }
+    guard let version = version(in: info).map({ "v" + $0 }) else { return nil }
     guard let commit = info[commitKey] as? String, (7...40).contains(commit.count),
           commit.allSatisfy(\.isHexDigit) else { return String(localized: "Version \(version)") }
     return String(localized: "Version \(version + " (" + commit + ")")")

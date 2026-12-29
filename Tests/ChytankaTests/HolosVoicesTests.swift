@@ -239,7 +239,7 @@ final class HolosVoicesTests: XCTestCase {
     let broken = try package(presets: nil)
     XCTAssertEqual(broken.problem, .incompatible(broken.model + "/voices.npz"))
 
-    // One checkbox for a long group.
+    // One checkbox for the group.
     shown = try group(try package(presets: (1...12).map { "Speaker_\($0)" }))
     XCTAssertNil(shown.status)
     let all = try XCTUnwrap(window.voicesPane.allButtons["HolosTTS"])
