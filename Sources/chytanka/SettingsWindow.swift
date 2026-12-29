@@ -63,6 +63,8 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     speedValue.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
     speedValue.setAccessibilityElement(false)
     summaries.setAccessibilityLabel(String(localized: "Agent Summaries"))
+    summariesUnavailable.textColor = .secondaryLabelColor
+    summariesUnavailable.isHidden = true
     title = String(localized: "Chytanka Settings")
     let tabs = NSToolbar(identifier: "settings")
     tabs.delegate = self
@@ -86,6 +88,12 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     // A missing key is added from the Voice list; there is nothing to allow.
     allowKey.isHidden = keyAccess != .denied
     if page == .general { show(.general) }
+  }
+
+  func show(summariesAvailable: Bool) {
+    guard summariesUnavailable.isHidden != summariesAvailable else { return }
+    summariesUnavailable.isHidden = summariesAvailable
+    if page == .agents { show(.agents) }
   }
 
   func select(_ value: ReadingSpeed) {
@@ -165,8 +173,6 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   }
 
   private func makeAgentsScreen() -> NSView {
-    summariesUnavailable.textColor = .secondaryLabelColor
-    summariesUnavailable.isHidden = true
     let shared = Self.section(nil, [
       Self.row(Self.label(String(localized: "Agent Summaries"), bold: true), summaries),
       Self.row(Self.label(String(localized: "Random Voice for Each Session")), sessionVoices),

@@ -280,6 +280,10 @@ final class SettingsMenuTests: XCTestCase {
     _ = NSApp.sendAction(try XCTUnwrap(tab.action), to: tab.target, from: tab)
     XCTAssertEqual(window.page, .agents)
     XCTAssertTrue(window.summaries.window === window && claude.voice.window === window)
+    XCTAssertFalse(window.summariesUnavailable.isHidden, "no socket in this test, and the tab says so")
+    let height = window.frame.height
+    window.show(summariesAvailable: true)
+    XCTAssertTrue(window.summariesUnavailable.isHidden && window.frame.height < height)
     XCTAssertEqual(claude.read.state, .on)
     XCTAssertEqual(window.agents[.codex]?.voice.titleOfSelectedItem, "OpenAI · Sage (AI)")
     claude.read.isEnabled = true

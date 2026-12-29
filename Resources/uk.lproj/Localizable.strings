@@ -70,7 +70,7 @@
 "Review the commands in /hooks before enabling Codex CLI summaries." = "Перегляньте команди в /hooks перед увімкненням висновків Codex CLI.";
 "At each prompt the agent receives the current speech settings. Only a separate paragraph starting with ♆ is read (up to 600 characters)." = "Під час кожного запиту агент отримує стан озвучування. Читанка читає лише окремий абзац із міткою ♆ (до 600 символів).";
 "With a cloud voice selected, enabled summaries are sent to %@ and use API credits." = "Вибрано хмарний голос. Якщо ввімкнути озвучування, Читанка надсилатиме висновки до %@ й витрачатиме кредити API.";
-"Connected. Enable reading separately in Agent Summaries." = "Підключено. Увімкніть озвучування окремо в налаштуваннях, у «Висновках агентів».";
+"Connected. Now check Read Summaries for this agent." = "Підключено. Тепер позначте «Озвучувати висновки» для цього агента.";
 "Restart Codex CLI and review the commands in /hooks." = "Перезапустіть Codex CLI та перевірте команди в /hooks.";
 "Disconnected. Restart the agent to reload its hooks." = "Від’єднано. Перезапустіть агента, щоб він перечитав налаштування хуків.";
 "Hook settings could not be saved" = "Не вдалося зберегти налаштування хука";
