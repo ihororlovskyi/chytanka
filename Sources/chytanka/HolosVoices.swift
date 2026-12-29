@@ -52,8 +52,11 @@ struct HolosPaths: Sendable, Equatable {
     where !FileManager.default.fileExists(atPath: path) { return .missing(path) }
     // The package is code that this app starts, so nobody else may be able to change it.
     for path in [runtime, model] where !Self.isPrivate(path) { return .unsafe(path) }
-    // Its own Python, not a link to one of the system or Homebrew: the process may read nothing outside.
-    guard Self.real(python).hasPrefix(Self.real(runtime) + "/") else { return .incompatible(python) }
+    // Everything is inside the package, not a link to a Python or a model elsewhere: the process may
+    // read nothing outside, so such a package could only fail.
+    for (folder, items) in [(runtime, [python, runtime + "/stanza"]), (model, [config, model + "/model.safetensors", voices])] {
+      for path in items where !Self.real(path).hasPrefix(Self.real(folder) + "/") { return .incompatible(path) }
+    }
     guard let data = FileManager.default.contents(atPath: config),
           let format = try? JSONDecoder().decode(Format.self, from: data),
           format.format == "holos-mlx", format.format_version == 1 else { return .incompatible(config) }
@@ -65,16 +68,18 @@ struct HolosPaths: Sendable, Equatable {
     let format_version: Int
   }
 
-  /// Whether other users of this Mac are kept out, by the mode of the item or of a folder above it.
-  /// One closed folder protects every file inside, whatever its own mode is.
+  /// Whether other users of this Mac are kept out: one closed folder protects every file inside,
+  /// whatever its own mode is, and nobody else can put another folder in the place of one on the way.
   private static func isPrivate(_ path: String) -> Bool {
-    var url = URL(fileURLWithPath: real(path))
-    while url.path != "/" {
+    var url = URL(fileURLWithPath: real(path)), isClosed = false
+    while true {
       var info = stat()
-      if stat(url.path, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o077 == 0 { return true }
+      guard stat(url.path, &info) == 0, [getuid(), 0].contains(info.st_uid),
+            info.st_mode & 0o022 == 0 || info.st_mode & S_ISVTX != 0 else { return false }
+      if info.st_uid == getuid(), info.st_mode & 0o077 == 0 { isClosed = true }
+      if url.path == "/" { return isClosed }
       url.deleteLastPathComponent()
     }
-    return false
   }
 
   static func real(_ path: String) -> String {

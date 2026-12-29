@@ -222,6 +222,10 @@ final class HolosVoicesTests: XCTestCase {
     try FileManager.default.removeItem(atPath: linked.python)
     try FileManager.default.createSymbolicLink(atPath: linked.python, withDestinationPath: "/usr/bin/python3")
     XCTAssertEqual(linked.problem, .incompatible(linked.python))
+    let weights = try package(), file = weights.model + "/model.safetensors"
+    try FileManager.default.removeItem(atPath: file)
+    try FileManager.default.createSymbolicLink(atPath: file, withDestinationPath: linked.model + "/model.safetensors")
+    XCTAssertEqual(weights.problem, .incompatible(file))
     let broken = try package(presets: nil)
     XCTAssertEqual(broken.problem, .incompatible(broken.model + "/voices.npz"))
 
@@ -254,6 +258,14 @@ final class HolosVoicesTests: XCTestCase {
     XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: nil, attributes: [.posixPermissions: 0o666]))
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: paths.runtime)
     XCTAssertNil(paths.problem)
+    // A closed folder in one where anybody may put another in its place.
+    let open = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: open) }
+    try FileManager.default.createDirectory(at: open, withIntermediateDirectories: false)
+    try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: open.path)
+    let inside = try package(in: open)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: inside.runtime)
+    XCTAssertEqual(inside.problem, .unsafe(inside.runtime))
   }
 
   @MainActor
@@ -313,11 +325,13 @@ final class HolosVoicesTests: XCTestCase {
     }
   }
 
-  /// The sandbox itself, with the system Python in place of the package.
+  /// The sandbox itself, with another script for the Python of the package.
   func testProcessHasNoAccessibilityNetworkOrHomeFolder() async throws {
     var paths = try paths()
     // As a file that another user could change, and a link to it like one inside a package.
-    let outside = "/tmp/" + UUID().uuidString, link = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+    let outside = "/tmp/" + UUID().uuidString, folder = FileManager.default.temporaryDirectory.appendingPathComponent("chytanka-holos")
+    let link = folder.appendingPathComponent(UUID().uuidString).path
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     try Data("x".utf8).write(to: URL(fileURLWithPath: outside))
     try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: outside)
     defer { for path in [outside, link] { try? FileManager.default.removeItem(atPath: path) } }

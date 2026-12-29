@@ -62,8 +62,8 @@ the app, and Chytanka downloads nothing. When a compatible package is already in
 `~/Library/Application Support/Chytanka`, its voices appear in the voice lists and under **Settings… → Voices**:
 
 - `holos` holds `config.json` (format `holos-mlx`, version 1), `model.safetensors` and `voices.npz`;
-- `holos-runtime` holds `.venv`, the Python that it uses and the `stanza` folder. A `.venv` that links to a
-  Python outside this folder does not work.
+- `holos-runtime` holds `.venv`, the Python that it uses and the `stanza` folder. All files must
+  be inside these two folders: links that lead out of them do not work.
 
 Personal voices from Holosy on the same Mac appear too. Chytanka only reads these files. It starts the
 HolosTTS process when you choose one of its voices, and ends it after five quiet minutes. The process holds about
