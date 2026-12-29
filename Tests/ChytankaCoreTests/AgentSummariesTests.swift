@@ -68,7 +68,7 @@ final class AgentSummariesTests: XCTestCase {
     var sessions: [String] = [], ended: [String] = []
     try summaries.listen(home: home, unread: { unread.append($0) }, ended: { ended.append($0) }, play: { _, text, session in
       sessions.append(session)
-      spoken.append((voice.cloudVoice?.rawValue ?? "local") + "/" + text)
+      spoken.append((voice.cloudVoice?.name.lowercased() ?? "local") + "/" + text)
     })
     let other = AgentSummaries(defaults: defaults)
     XCTAssertThrowsError(try other.listen(home: home) { _, _, _ in XCTFail() })

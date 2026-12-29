@@ -1,15 +1,9 @@
 import ChytankaCore
 import Foundation
-import Security
 
 enum OpenAIReader {
   static let maximumCharacters = 3_000
   private static let maximumPCMBytes = 24_000 * 2 * 180
-  private static let keyQuery: [String: Any] = [
-    kSecClass as String: kSecClassGenericPassword,
-    kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "com.ihororlovskyi.chytanka") + ".openai",
-    kSecAttrAccount as String: "api-key",
-  ]
 
   enum Failure: LocalizedError {
     case keychain, keyDenied, noKey, tooLong, authorization, unavailable, output, translation
@@ -27,47 +21,8 @@ enum OpenAIReader {
     }
   }
 
-  static func storeKey(_ key: String) throws {
-    if key.isEmpty {
-      let status = SecItemDelete(keyQuery as CFDictionary)
-      guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.keychain }
-      return
-    }
-    let data = Data(key.utf8)
-    let attributes = [kSecValueData as String: data]
-    let status = SecItemUpdate(keyQuery as CFDictionary, attributes as CFDictionary)
-    if status == errSecItemNotFound {
-      var item = keyQuery
-      item[kSecValueData as String] = data
-      guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw Failure.keychain }
-    } else if status != errSecSuccess {
-      throw Failure.keychain
-    }
-  }
-
-  @MainActor static let key = OpenAIKey(read: readKeychain)
-
-  @Sendable private nonisolated static func readKeychain(interactive: Bool) -> OpenAIKey.Read {
-    // The key is in the login keychain, a file-based one. This switch is what stops its
-    // dialog; kSecUseAuthenticationUI works only for the data protection keychain.
-    var allowed: DarwinBoolean = true
-    if !interactive {
-      SecKeychainGetUserInteractionAllowed(&allowed)
-      guard SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else { return .denied }
-    }
-    defer { if !interactive { SecKeychainSetUserInteractionAllowed(allowed.boolValue) } }
-    var query = keyQuery
-    query[kSecReturnData as String] = true
-    query[kSecMatchLimit as String] = kSecMatchLimitOne
-    var result: CFTypeRef?
-    let status = SecItemCopyMatching(query as CFDictionary, &result)
-    // Anything but an answer about the item itself is a refusal, such as a cancelled dialog.
-    if status == errSecItemNotFound { return .missing }
-    guard status == errSecSuccess else { return .denied }
-    guard let data = result as? Data, let key = String(data: data, encoding: .utf8), !key.isEmpty
-    else { return .missing }
-    return .key(key)
-  }
+  static let keychain = KeychainItem(service: "openai")
+  @MainActor static let key = CloudKey(read: keychain.read)
 
   static func fitsLimit(_ text: String) -> Bool {
     text.count <= maximumCharacters && text.utf8.count <= maximumCharacters * 4

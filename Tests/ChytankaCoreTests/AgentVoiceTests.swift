@@ -26,7 +26,7 @@ final class AgentVoiceTests: XCTestCase {
     local("lesya", nil)
     for agent in SummaryAgent.allCases {
       let other: SummaryAgent = agent == .claude ? .codex : .claude
-      for choice in OpenAIVoice.allCases {
+      for choice in CloudVoice.allCases {
         XCTAssertFalse(voice.select(choice.identifier, for: agent) { _ in false })
         XCTAssertTrue(voice.select(choice.identifier, for: agent) { $0 == choice })
         XCTAssertEqual(voice.overrideIdentifier(for: agent), choice.identifier)
@@ -46,13 +46,13 @@ final class AgentVoiceTests: XCTestCase {
     XCTAssertEqual(route(.claude), .local("lesya"))
     XCTAssertEqual(route(.codex), .local("lesya"))
     local("enhanced", .claude)
-    XCTAssertTrue(voice.select(cedar, for: .codex) { $0 == .cedar })
+    XCTAssertTrue(voice.select(cedar, for: .codex) { $0 == .openAI(.cedar) })
     XCTAssertEqual(voice.identifier, "lesya")
     XCTAssertEqual(route(.claude), .local("enhanced"))
-    XCTAssertEqual(route(.codex), .cloud(.cedar))
-    XCTAssertTrue(voice.select(marin, for: nil) { $0 == .marin })
+    XCTAssertEqual(route(.codex), .cloud(.openAI(.cedar)))
+    XCTAssertTrue(voice.select(marin, for: nil) { $0 == .openAI(.marin) })
     XCTAssertEqual(route(.claude), .local("enhanced"))
-    XCTAssertEqual(route(.codex), .cloud(.cedar))
+    XCTAssertEqual(route(.codex), .cloud(.openAI(.cedar)))
     local("lesya", nil)
     local(nil, .codex)
     XCTAssertEqual(route(.codex), .local("lesya"))
@@ -70,8 +70,8 @@ final class AgentVoiceTests: XCTestCase {
       XCTAssertFalse(voice.select(cedar, for: agent) { _ in false })
       XCTAssertFalse(voice.select(nil, for: agent) { _ in false })
       XCTAssertEqual(route(agent), .local("lesya"))
-      XCTAssertTrue(voice.select(nil, for: agent) { $0 == .marin })
-      XCTAssertEqual(route(agent), .cloud(.marin))
+      XCTAssertTrue(voice.select(nil, for: agent) { $0 == .openAI(.marin) })
+      XCTAssertEqual(route(agent), .cloud(.openAI(.marin)))
       XCTAssertNil(voice.overrideIdentifier(for: agent))
     }
     local("enhanced", nil)
@@ -84,7 +84,7 @@ final class AgentVoiceTests: XCTestCase {
     local("missing", .claude)
     XCTAssertEqual(route(.claude), .unavailable)
     XCTAssertTrue(voice.select(cedar, for: .codex) { _ in true })
-    voice.clearCloudSelection()
+    voice.clearCloudSelection(of: .openAI)
     XCTAssertNil(voice.identifier)
     XCTAssertNil(voice.overrideIdentifier(for: .codex))
     XCTAssertEqual(route(.codex), .local("enhanced"))
@@ -94,7 +94,7 @@ final class AgentVoiceTests: XCTestCase {
 
   func testPublic006HadOnlyManualVoiceAndRequiresNewConsent() {
     defaults.set(marin, forKey: "chytanka.voice")
-    XCTAssertEqual(voice.migrateToSharedVoice(), .marin)
+    XCTAssertEqual(voice.migrateToSharedVoice(), .openAI(.marin))
     XCTAssertNil(voice.identifier)
     XCTAssertEqual(route(.claude), .local("enhanced"))
     XCTAssertEqual(route(.codex), .local("enhanced"))
@@ -104,11 +104,11 @@ final class AgentVoiceTests: XCTestCase {
   func testMixedUpgradeWithDeclinedCloudThenOneOptIn() {
     defaults.set(marin, forKey: "chytanka.voice")
     defaults.set("lesya", forKey: "chytanka.agents.voice")
-    XCTAssertEqual(voice.migrateToSharedVoice(), .marin)
+    XCTAssertEqual(voice.migrateToSharedVoice(), .openAI(.marin))
     XCTAssertFalse(voice.select(marin, for: nil) { _ in false })
     XCTAssertTrue(voice.select(cedar, for: .claude) { _ in true })
     XCTAssertNil(voice.migrateToSharedVoice())
-    XCTAssertEqual(route(.claude), .cloud(.cedar))
+    XCTAssertEqual(route(.claude), .cloud(.openAI(.cedar)))
     XCTAssertEqual(route(.codex), .local("lesya"))
     XCTAssertEqual(voice.identifier, "lesya")
   }

@@ -8,6 +8,7 @@
 - **Random Voice for Each Session** replaces **Random Local Voice for Each Session**. It picks only from the voices you checked. OpenAI voices join only after you check and confirm them.
 - A session keeps its voice until it ends, and then another session can get it. Disconnect and reconnect Claude Code, Codex CLI and Pi once to turn this on.
 - Optional HolosTTS voices already on your Mac work in the published app, without the internet. Chytanka finds the package by itself, ends its process after five quiet minutes and gives it no access to the network or to other apps.
+- Two Gemini voices, **Fola** and **Koda**, with your own API key. Chytanka warns before the first text goes to Google and asks Google not to store it.
 
 ### Українською
 
@@ -15,6 +16,7 @@
 - **Випадковий голос для кожної сесії** замінює **Випадковий локальний голос для кожної сесії**. Він бере лише позначені голоси. Голоси OpenAI додаються тільки після позначки й підтвердження.
 - Сесія тримає свій голос до завершення, а потім його може отримати інша. Щоб це запрацювало, один раз від’єднайте й підключіть знову Claude Code, Codex CLI та Pi.
 - Необов’язкові голоси HolosTTS, які вже є на вашому Mac, працюють в опублікованій програмі без інтернету. Читанка сама знаходить пакет, завершує його процес після п’яти хвилин тиші й не дає йому доступу до мережі та інших програм.
+- Два голоси Gemini, **Fola** і **Koda**, із вашим ключем API. Читанка попереджає, перш ніж надіслати перший текст до Google, і просить його не зберігати.
 
 ## v0.0.11
 

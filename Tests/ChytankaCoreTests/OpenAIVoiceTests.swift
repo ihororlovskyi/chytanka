@@ -34,19 +34,19 @@ final class OpenAIVoiceTests: XCTestCase {
     let preference = VoicePreference(in: defaults)
     XCTAssertNil(preference.cloudVoice)
     defaults.set("chytanka.openai.marin", forKey: "chytanka.voice")
-    XCTAssertEqual(preference.cloudVoice, .marin)
+    XCTAssertEqual(preference.cloudVoice, .openAI(.marin))
     ReadingSpeed.fast.save(in: defaults)
     for voice in OpenAIVoice.allCases {
       preference.select(voice.identifier, for: nil) { _ in true }
       let reopened = try XCTUnwrap(UserDefaults(suiteName: name))
-      XCTAssertEqual(VoicePreference(in: reopened).cloudVoice, voice)
+      XCTAssertEqual(VoicePreference(in: reopened).cloudVoice, .openAI(voice))
       XCTAssertEqual(ReadingSpeed.current(in: reopened), .fast)
-      preference.clearCloudSelection()
+      preference.clearCloudSelection(of: .openAI)
       XCTAssertNil(preference.identifier)
     }
     preference.select("local.lesya", for: nil) { _ in true }
     XCTAssertNil(preference.cloudVoice)
-    preference.clearCloudSelection()
+    preference.clearCloudSelection(of: .openAI)
     XCTAssertEqual(preference.identifier, "local.lesya")
   }
 
@@ -60,14 +60,14 @@ final class OpenAIVoiceTests: XCTestCase {
         defaults.set(manualCloud ? cloud : local, forKey: "chytanka.voice")
         defaults.set(manualCloud ? local : cloud, forKey: "chytanka.agents.voice")
         let voice = VoicePreference(in: defaults)
-        XCTAssertEqual(voice.migrateToSharedVoice(), .marin)
+        XCTAssertEqual(voice.migrateToSharedVoice(), .openAI(.marin))
         XCTAssertEqual(voice.identifier, local)
         XCTAssertNil(defaults.object(forKey: "chytanka.agents.voice"))
         XCTAssertNil(VoicePreference(in: defaults).migrateToSharedVoice())
         XCTAssertNil(voice.cloudVoice)
         voice.select(OpenAIVoice.cedar.identifier, for: nil) { _ in true }
         XCTAssertNil(voice.migrateToSharedVoice())
-        XCTAssertEqual(voice.cloudVoice, .cedar)
+        XCTAssertEqual(voice.cloudVoice, .openAI(.cedar))
         voice.select("local.enhanced", for: nil) { _ in true }
         XCTAssertNil(voice.cloudVoice)
         XCTAssertEqual(VoicePreference(in: defaults).identifier, "local.enhanced")

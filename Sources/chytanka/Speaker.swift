@@ -9,7 +9,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
   enum Voice: Sendable {
     case local(identifier: String?)
-    case cloud(OpenAIVoice)
+    case cloud(CloudVoice)
     /// Audio made on this Mac by something other than the system synthesizer.
     case generated(@Sendable (String) async throws -> Data)
   }
@@ -21,7 +21,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
   private let synthesizer = AVSpeechSynthesizer()
   /// The last argument marks an agent summary, whose request must never ask the user anything.
-  private let audio: @Sendable (String, OpenAIVoice, Bool) async throws -> Data
+  private let audio: @Sendable (String, CloudVoice, Bool) async throws -> Data
   private let startLimit: @Sendable () async throws -> Void
   /// Whether any audio of the current reading has started.
   private var hasSounded = false
@@ -36,7 +36,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private var transliterator = Transliterator(pronunciations: [:])
 
   private var readingTask: Task<Void, Never>?
-  private(set) var activeCloudVoice: OpenAIVoice?
+  private(set) var activeCloudVoice: CloudVoice?
   private var cloudPlayer: AVAudioPlayer?
   private var currentUtterance: AVSpeechUtterance?
   private let speechIsSounding: (AVSpeechSynthesizer) -> Bool
@@ -56,8 +56,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   var onAudioStart: (() -> Void)?
 
   init(
-    audio: @escaping @Sendable (String, OpenAIVoice, Bool) async throws -> Data = {
-      try await OpenAIReader.audio(for: $0, voice: $1, quiet: $2)
+    audio: @escaping @Sendable (String, CloudVoice, Bool) async throws -> Data = {
+      try await CloudReader.audio(for: $0, voice: $1, quiet: $2)
     },
     // How long a summary may wait for its first cloud audio before a local voice takes it.
     startLimit: @escaping @Sendable () async throws -> Void = {

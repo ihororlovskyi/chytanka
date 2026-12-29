@@ -14,7 +14,7 @@ extension AppDelegate {
 
   /// Every voice of the pool, also one whose key cannot be used now.
   var pooledVoices: [String] {
-    voicePool.voices(among: localVoices + OpenAIVoice.allCases.map(\.identifier), local: firstVoices)
+    voicePool.voices(among: localVoices + CloudVoice.allCases.map(\.identifier), local: firstVoices)
   }
 
   /// A session keeps its HolosTTS voice even when the package or the profile is gone: it stays silent,
@@ -24,24 +24,21 @@ extension AppDelegate {
   }
 
   /// The voices a new session may get. A cloud voice needs its key in memory: a summary never asks for it.
-  var readyVoices: [String] { pooledVoices.filter { OpenAIVoice(identifier: $0) == nil || keys.isReady } }
+  var readyVoices: [String] { pooledVoices.filter { CloudVoice(identifier: $0).map { keys(of: $0.provider).isReady } ?? true } }
 
-  var poolUsesCloud: Bool {
-    sessionVoices.isEnabled && pooledVoices.contains { OpenAIVoice(identifier: $0) != nil }
+  func poolUses(_ provider: CloudProvider) -> Bool {
+    sessionVoices.isEnabled && pooledVoices.contains { CloudVoice(identifier: $0)?.provider == provider }
   }
 
   func connectVoicesPane(_ window: SettingsWindow) {
     window.onShowVoices = { [weak self] in
-      guard let self, self.keys.access == .unknown else { return }
-      // Quietly, only to tell whether the key is there.
-      Task { _ = try? await self.keys.value(interactive: false) }
+      for provider in CloudProvider.allCases { self?.checkKey(of: provider) }
     }
     window.voicesPane.onInclude = { [weak self] in self?.setPooled($0, included: $1) }
     window.voicesPane.onPlay = { [weak self] in self?.toggleSample($0) }
     window.voicesPane.onSetup = { [weak self] in
-      if $0 == Self.holosTitle { Self.showHolosFolder() }
-      else if self?.keys.access == .denied { self?.allowKeyAccess() }
-      else { self?.setOpenAIKey() }
+      guard let provider = Self.provider(titled: $0) else { Self.showHolosFolder(); return }
+      if self?.keys(of: provider).access == .denied { self?.allowKey(of: provider) } else { self?.setKey(of: provider) }
     }
   }
 
@@ -53,14 +50,16 @@ extension AppDelegate {
     }
     var groups = [VoiceGroup(title: "Apple", voices: Speaker.ukrainianVoices().map { row($0.identifier, Speaker.title(of: $0)) })]
     if groups[0].voices.isEmpty { groups[0].note = String(localized: "No Ukrainian voice installed") }
-    let configured = keys.access != .missing
-    groups.append(VoiceGroup(
-      title: "OpenAI",
-      status: configured ? (keys.access == .denied ? String(localized: "Needs access to the key") : nil)
-        : String(localized: "Not configured"),
-      note: String(localized: "A sample sends one fixed sentence to OpenAI and uses API credits."),
-      setup: keys.access == .denied ? String(localized: "Allow Access…") : String(localized: "Set or Remove OpenAI API Key…"),
-      voices: OpenAIVoice.allCases.map { row($0.identifier, $0.name, ready: configured) }))
+    for provider in CloudProvider.allCases {
+      let access = keys(of: provider).access
+      groups.append(VoiceGroup(
+        title: provider.name,
+        status: access == .missing ? String(localized: "Not configured")
+          : access == .denied ? String(localized: "Needs access to the key") : nil,
+        note: String(format: String(localized: "A sample sends one fixed sentence to %@ and uses API credits."), provider.name),
+        setup: access == .denied ? String(localized: "Allow Access…") : Self.keyTitle(provider),
+        voices: provider.voices.map { row($0.identifier, $0.name, ready: access != .missing) }))
+    }
     var holosGroup = VoiceGroup(title: Self.holosTitle, voices: holos.paths.voices.map { row($0.identifier, $0.name) })
     if let problem = holos.paths.problem {
       let isInstalled = holos.paths.isInstalled
@@ -80,9 +79,11 @@ extension AppDelegate {
 
   func setPooled(_ identifiers: [String], included: Bool) {
     defer { refreshSettings(settingsWindow) }
-    func isCloud(_ identifier: String) -> Bool { OpenAIVoice(identifier: identifier) != nil }
-    if included, identifiers.contains(where: isCloud), !pooledVoices.contains(where: isCloud) {
-      guard confirmCloudPool() else { return }
+    if included {
+      let pooled = Set(pooledVoices.compactMap { CloudVoice(identifier: $0)?.provider })
+      let new = Set(identifiers.compactMap { CloudVoice(identifier: $0)?.provider }).subtracting(pooled)
+      // The consent is for one provider and says nothing about the other.
+      guard new.allSatisfy({ confirmCloudPool($0) }) else { return }
     }
     let first = firstVoices
     for identifier in identifiers { voicePool.set(identifier, included: included, local: first) }
@@ -92,7 +93,7 @@ extension AppDelegate {
 
   /// Reads the key quietly once the pool needs it: without it in memory no cloud voice is picked.
   func checkCloudPoolKey() {
-    if poolUsesCloud, keys.access == .unknown { Task { _ = try? await keys.value(interactive: false) } }
+    for provider in CloudProvider.allCases where poolUses(provider) { checkKey(of: provider) }
   }
 
   /// Opens the nearest folder that exists. Chytanka creates and downloads nothing there.
@@ -103,17 +104,20 @@ extension AppDelegate {
   }
 
   /// The key is gone, and its voices with it.
-  func dropCloudVoicesFromPool() {
-    voicePool.remove { OpenAIVoice(identifier: $0) != nil }
+  func dropFromPool(_ provider: CloudProvider) {
+    voicePool.remove { CloudVoice(identifier: $0)?.provider == provider }
   }
 
-  static func askForCloudPool() -> Bool {
+  private static func provider(titled title: String) -> CloudProvider? { CloudProvider.allCases.first { $0.name == title } }
+
+  static func askForCloudPool(_ provider: CloudProvider) -> Bool {
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
-    alert.messageText = String(localized: "Include OpenAI voices in random selection?")
-    alert.informativeText = String(localized: "While Random Voice for Each Session is on, summaries of any agent, also of Pi with a local model, can be sent to OpenAI and use API credits. This covers every OpenAI voice you check.")
+    alert.messageText = String(format: String(localized: "Include %@ voices in random selection?"), provider.name)
+    alert.informativeText = [String(format: String(localized: "While Random Voice for Each Session is on, summaries of any agent, also of Pi with a local model, can be sent to %1$@ and use API credits. This covers every %1$@ voice you check."), provider.name),
+                             dataNotice(provider)].compactMap { $0 }.joined(separator: "\n\n")
     alert.addButton(withTitle: String(localized: "Cancel"))
-    alert.addButton(withTitle: String(localized: "Use OpenAI"))
+    alert.addButton(withTitle: useTitle(provider))
     return alert.runModal() == .alertSecondButtonReturn
   }
 
@@ -133,9 +137,9 @@ extension AppDelegate {
         show(error)
       }
     }
-    if let cloud = OpenAIVoice(identifier: identifier) {
+    if let cloud = CloudVoice(identifier: identifier) {
       feedback.read(SentenceSplitter.stream(Self.sample), voice: .cloud(cloud), speed: speed,
-                    onError: failed { [weak self] in self?.showOpenAIError($0) })
+                    onError: failed { [weak self] in self?.showCloudError($0) })
     } else {
       if let voice = HolosVoice(identifier: identifier) {
         let worker = holos

@@ -121,7 +121,7 @@ final class PauseTests: XCTestCase {
     app.bindReadingButton(nil)
     let menu = app.statusMenu
     let (stream, input) = AsyncThrowingStream<String, Error>.makeStream()
-    speaker.read(stream, voice: .cloud(.marin), speed: .normal) { _ in XCTFail() }
+    speaker.read(stream, voice: .cloud(.openAI(.marin)), speed: .normal) { _ in XCTFail() }
     input.yield("Раз.")
     await fulfillment(of: [requested], timeout: 3)
     try press("Pause", in: menu)
@@ -159,7 +159,7 @@ extension PauseTests {
     let speaker = Speaker(audio: { _, _, _ in OpenAIReader.wave(Data(repeating: 0, count: 2400)) },
                           startPlayer: { players.append($0); return true })
     speaker.read(AsyncThrowingStream { $0.yield("Раз."); $0.yield("Два."); $0.finish() },
-                 voice: .cloud(.cedar), speed: .normal) { _ in XCTFail() }
+                 voice: .cloud(.openAI(.cedar)), speed: .normal) { _ in XCTFail() }
     try await waitUntil { players.count == 1 }
     let first = players[0]
     speaker.pause()

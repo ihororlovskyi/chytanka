@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   var sampleVoice: String?
   /// Sessions that ended while their summaries still wait. Their voices are freed after that.
   private var endedSessions: Set<String> = []
-  var confirmCloudPool: @MainActor () -> Bool = { AppDelegate.askForCloudPool() }
+  var confirmCloudPool: @MainActor (CloudProvider) -> Bool = { AppDelegate.askForCloudPool($0) }
   /// Set by Control-Escape, cleared once the first sound of that reading is logged.
   private var readRequestedAt: ContinuousClock.Instant?
   private var readRoute = ""
@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private var stopReason: String?
   /// Why the summary being read got the local voice instead of the cloud one.
   private var localReason: String?
-  /// A selection that waits for the OpenAI key, outside the player, so summaries go on.
+  /// A selection that waits for the key of a cloud provider, outside the player, so summaries go on.
   private var waitingSelection: (text: String, id: Int, hasKey: Bool)? {
     // Stop, the icon and the Escape monitor follow every way in and out of the wait.
     didSet { refreshReadingIcon() }
@@ -61,7 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private var report: ((Error) -> Void)?
   /// Counts accepted summaries, for the log.
   private var summaryCount = 0
-  let keys: OpenAIKey
+  /// The keys of OpenAI and of Gemini.
+  let keys: CloudKey, geminiKeys: CloudKey
   private let note: (String) -> Void
   /// Accepted summaries, in arrival order, waiting for the one player.
   private var waitingSummaries: [(agent: SummaryAgent, number: Int, text: String, session: String)] = []
@@ -75,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   /// Manual reading was quiet at the last look, with nothing reported since.
   private var wasQuiet = false
   private let stallTimer: @Sendable () async throws -> Void
-  private let confirmationAudio: @MainActor (String, OpenAIVoice) async throws -> Data
+  private let confirmationAudio: @MainActor (String, CloudVoice) async throws -> Data
   private let speaker: Speaker
   let settingsDefaults: UserDefaults
   private weak var readingButton: NSButton?
@@ -93,16 +94,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
          try await Task.sleep(for: .seconds(180), clock: .suspending)
        },
        summaryGap: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(1)) },
-       confirmationAudio: @escaping @MainActor (String, OpenAIVoice) async throws -> Data = {
+       confirmationAudio: @escaping @MainActor (String, CloudVoice) async throws -> Data = {
          // The key is already in memory after a cloud reading. A Stop never asks for it.
-         try await OpenAIReader.audio(for: $0, voice: $1, quiet: true)
+         try await CloudReader.audio(for: $0, voice: $1, quiet: true)
        },
-       keys: OpenAIKey? = nil,
+       keys: CloudKey? = nil, geminiKeys: CloudKey? = nil,
        // Agent, number and outcome only: never the text.
        note: @escaping (String) -> Void = { log.notice("\($0, privacy: .public)") },
        report: ((Error) -> Void)? = nil) {
     self.report = report
     self.keys = keys ?? OpenAIReader.key
+    self.geminiKeys = geminiKeys ?? GeminiReader.key
     self.note = note
     self.stallTimer = stallTimer
     self.summaryGap = summaryGap
@@ -121,10 +123,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     self.speaker.onActivityChange = { [weak self] in self?.playbackChanged() }
     self.feedback.onActivityChange = { [weak self] in self?.playbackChanged() }
     self.keys.onChange = { [weak self] in self?.showKeyAccess() }
+    self.geminiKeys.onChange = { [weak self] in self?.showKeyAccess() }
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    ReadingSpeed.migrate(in: .standard, preferMarin: voicePreference.cloudVoice == .marin)
+    ReadingSpeed.migrate(in: .standard, preferMarin: voicePreference.cloudVoice == .openAI(.marin))
     if let previous = voicePreference.migrateToSharedVoice() {
       applyVoice(VoiceChoice(agent: nil, identifier: previous.identifier), upgrading: true)
     }
@@ -142,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     speaker.loadDictionary()
     registerHotKey()
     // Quietly, so that Settings can already say when the key of a cloud voice needs access.
-    if usesCloudVoice { Task { _ = try? await keys.value(interactive: false) } }
+    for provider in CloudProvider.allCases where uses(provider) { checkKey(of: provider) }
 
     let trusted = SelectionReader.isTrusted(prompt: true)
     if !trusted {
@@ -363,7 +366,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     window.enabled.state = summaries.appIsEnabled ? .on : .off
     refreshLoginItem(window)
     rebuildVoices(window.voice)
-    window.show(keyAccess: usesCloudVoice ? keys.access : .unknown)
+    let locked = lockedProvider
+    window.show(keyAccess: locked.map { keys(of: $0).access } ?? .unknown, provider: locked ?? .openAI)
     window.summaries.state = summaries.isEnabled ? .on : .off
     window.agentsRow.isEnabled = summaries.isEnabled
     window.summariesUnavailable.isHidden = summaryAvailable
@@ -382,10 +386,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   /// Without a ready voice in the pool each agent is read with its own voice.
   private var usesRandomVoices: Bool { sessionVoices.isEnabled && !readyVoices.isEmpty }
 
-  private var usesCloudVoice: Bool {
-    voicePreference.cloudVoice != nil || translationPreference.isEnabled || poolUsesCloud || !usesRandomVoices && SummaryAgent.allCases.contains {
-      OpenAIVoice(identifier: voicePreference.effectiveIdentifier(for: $0)) != nil
-    }
+  func keys(of provider: CloudProvider) -> CloudKey { provider == .gemini ? geminiKeys : keys }
+
+  /// Whether text can go to this provider with the settings as they are now.
+  private func uses(_ provider: CloudProvider) -> Bool {
+    voicePreference.cloudVoice?.provider == provider || provider == .openAI && translationPreference.isEnabled
+      || poolUses(provider) || !usesRandomVoices && SummaryAgent.allCases.contains {
+        CloudVoice(identifier: voicePreference.effectiveIdentifier(for: $0))?.provider == provider
+      }
+  }
+
+  /// The first provider in use whose key cannot be read. Settings shows one at a time.
+  private var lockedProvider: CloudProvider? {
+    CloudProvider.allCases.first { uses($0) && [.denied, .missing].contains(keys(of: $0).access) }
+  }
+
+  /// Reads the key quietly, only to know whether it can be used.
+  func checkKey(of provider: CloudProvider) {
+    let keys = keys(of: provider)
+    if keys.access == .unknown { Task { _ = try? await keys.value(interactive: false) } }
   }
 
   private func showKeyAccess() {
@@ -394,8 +413,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   /// The one click that may bring the Keychain dialog up. It sends nothing anywhere.
-  @objc func allowKeyAccess() {
-    Task { _ = try? await keys.value(interactive: true) }
+  @objc private func allowKeyAccess() { allowKey(of: lockedProvider ?? .openAI) }
+
+  func allowKey(of provider: CloudProvider) {
+    Task { _ = try? await keys(of: provider).value(interactive: true) }
   }
 
   @objc private func togglePause() {
@@ -452,7 +473,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     let cloud = speaker.activeCloudVoice ?? (selectionInFlight ? voicePreference.cloudVoice : nil)
     silence()
     guard active else { return }
-    confirmation.start(useCloud: cloud != nil) { [confirmationAudio] phrase in
+    // Gemini needs more than a second for any phrase, so it could only be paid for and thrown away.
+    confirmation.start(useCloud: cloud?.provider == .openAI) { [confirmationAudio] phrase in
       guard let cloud else { throw OpenAIReader.Failure.unavailable }
       return try await confirmationAudio(phrase, cloud)
     } play: { [weak self] audio in
@@ -605,11 +627,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       readHolos(text, voice: voice) { _ in log.error("Agent summary playback failed") }
       return
     }
-    let voice = own.map { id in OpenAIVoice(identifier: id).map { .cloud($0) } ?? .local(id) }
+    let voice = own.map { id in CloudVoice(identifier: id).map { .cloud($0) } ?? .local(id) }
       ?? voicePreference.summaryVoice(for: agent, localVoices: { Speaker.ukrainianVoices().map(\.identifier) })
     switch voice {
     case .cloud(let cloud):
-      speaker.read(SentenceSplitter.stream(text), voice: .cloud(cloud), speed: speed, summary: true,
+      // Gemini limits requests per minute, and several agents can finish at once: one summary, one request.
+      let sentences = cloud.provider == .gemini ? Self.whole(text) : SentenceSplitter.stream(text)
+      speaker.read(sentences, voice: .cloud(cloud), speed: speed, summary: true,
                    recover: { [weak self] error in self?.readLocally(agent, number, text, after: error) ?? false }) { _ in
         log.error("Agent summary playback failed")
       }
@@ -617,6 +641,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       speaker.speak(text, voiceIdentifier: identifier, speed: speed)
     case .unavailable:
       return
+    }
+  }
+
+  private static func whole(_ text: String) -> AsyncThrowingStream<String, Error> {
+    AsyncThrowingStream { continuation in
+      continuation.yield(text)
+      continuation.finish()
     }
   }
 
@@ -628,8 +659,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     guard !rest.isEmpty else { return false }
     let reason: String
     switch error {
-    case OpenAIReader.Failure.noKey: reason = "no key"
-    case OpenAIReader.Failure.keyDenied: reason = "no access to the key"
+    case OpenAIReader.Failure.noKey, GeminiReader.Failure.noKey: reason = "no key"
+    case OpenAIReader.Failure.keyDenied, GeminiReader.Failure.keyDenied: reason = "no access to the key"
     case is Speaker.StartTimeout: reason = "cloud too slow"
     default: reason = "cloud failed"
     }
@@ -754,14 +785,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     defer { refreshSettings(settingsWindow) }
     let enable = !summaries[agent]
     if agent == .pi, enable,
-       let voice = OpenAIVoice(identifier: voicePreference.effectiveIdentifier(for: agent)) {
+       let voice = CloudVoice(identifier: voicePreference.effectiveIdentifier(for: agent)) {
       guard confirmCloudVoice(voice, agent: agent, upgrading: false),
             voicePreference.effectiveIdentifier(for: agent) == voice.identifier else { return }
     }
     setSummaries(agent, enabled: enable)
   }
 
-  private static let piCloudNotice = String(localized: "Even if Pi runs locally with Ollama, Chytanka sends the summary to OpenAI for speech and uses API credits. Choose Lesya for local speech.")
+  private static func piCloudNotice(_ provider: CloudProvider) -> String {
+    String(format: String(localized: "Even if Pi runs locally with Ollama, Chytanka sends the summary to %@ for speech and uses API credits. Choose Lesya for local speech."), provider.name)
+  }
   private static let piInstructions = String(localized: "Start a new Pi session or run /reload in Pi.")
   private static let claudeInstructions = String(localized: "Restart Claude Code. When both readers are on, put Chytanka first and Lesya last in separate paragraphs.")
 
@@ -806,9 +839,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         } else if agent == .claude {
           details.append(Self.claudeInstructions)
         }
-        if OpenAIVoice(identifier: voicePreference.effectiveIdentifier(for: agent)) != nil {
-          details.append(agent == .pi ? Self.piCloudNotice :
-            String(localized: "With an OpenAI voice selected, enabled summaries are sent to OpenAI and use API credits."))
+        if let provider = CloudVoice(identifier: voicePreference.effectiveIdentifier(for: agent))?.provider {
+          details.append(agent == .pi ? Self.piCloudNotice(provider) :
+            String(format: String(localized: "With a cloud voice selected, enabled summaries are sent to %@ and use API credits."), provider.name))
         }
       }
       preview.informativeText = details.joined(separator: "\n\n")
@@ -895,7 +928,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
     let cloudVoice = voicePreference.cloudVoice
     let translate = SelectionLanguage.needsTranslation(text, enabled: translationPreference.isEnabled)
-    readRoute = "\(translate ? "translated" : "original") \(cloudVoice?.rawValue ?? "local"), \(text.count) characters"
+    readRoute = "\(translate ? "translated" : "original") \(cloudVoice?.name ?? "local"), \(text.count) characters"
     log.notice("reading: \(self.readRoute, privacy: .public)")
     guard translate || cloudVoice != nil else {
       speaker.speak(text, voiceIdentifier: voicePreference.identifier, speed: speed)
@@ -905,33 +938,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       selectionInFlight = false
       refreshReadingIcon()
       readRequestedAt = nil
-      showOpenAIError(OpenAIReader.Failure.tooLong)
+      showCloudError(CloudReader.tooLong(translate ? .openAI : cloudVoice?.provider ?? .openAI))
       return
     }
     // Translation alone never brings the Keychain dialog up: only a cloud voice may.
-    if !keys.isReady {
-      askForKey(text, interactive: cloudVoice != nil)
+    // With both keys missing the selection comes back here after the first one.
+    if let provider = [translate ? .openAI : nil, cloudVoice?.provider].compactMap({ $0 }).first(where: { !keys(of: $0).isReady }) {
+      askForKey(of: provider, text, interactive: cloudVoice?.provider == provider)
       return
     }
     let sentences = translate ? OpenAIReader.translation(of: text) : SentenceSplitter.stream(text)
     let voice: Speaker.Voice = cloudVoice.map { .cloud($0) } ?? .local(identifier: voicePreference.identifier)
     speaker.read(sentences, voice: voice, speed: speed) { [weak self] error in
       self?.readRequestedAt = nil
-      self?.showOpenAIError(error)
+      self?.showCloudError(error)
     }
   }
 
-  private func askForKey(_ text: String, interactive: Bool) {
+  private func askForKey(of provider: CloudProvider, _ text: String, interactive: Bool) {
     selectionRequests += 1
     let id = selectionRequests
     waitingSelection = (text, id, false)
     Task { @MainActor in
-      do { _ = try await keys.value(interactive: interactive) }
+      do { _ = try await keys(of: provider).value(interactive: interactive) }
       catch {
         guard waitingSelection?.id == id else { return }
         waitingSelection = nil
         readRequestedAt = nil
-        showOpenAIError(error)
+        showCloudError(error)
         return
       }
       guard waitingSelection?.id == id else { return }
@@ -1031,9 +1065,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     fillVoices(menu, for: agent)
     if agent == nil {
       menu.addItem(.separator())
-      let setup = menu.addItem(withTitle: String(localized: "Set or Remove OpenAI API Key…"),
-                               action: #selector(setOpenAIKey), keyEquivalent: "")
-      setup.target = self
+      for (provider, action) in [(CloudProvider.gemini, #selector(setGeminiKey)), (.openAI, #selector(setOpenAIKey))] {
+        menu.addItem(withTitle: Self.keyTitle(provider), action: action, keyEquivalent: "").target = self
+      }
     }
     popup.select(menu.items.first { $0.state == .on })
     popup.synchronizeTitleAndSelectedItem()
@@ -1046,7 +1080,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     if let agent { selected = voicePreference.overrideIdentifier(for: agent) }
     else { selected = voicePreference.identifier }
     let local = voices.first { $0.identifier == selected }
-    let cloud = OpenAIVoice(identifier: selected)
+    let cloud = CloudVoice(identifier: selected)
     func add(_ title: String, _ id: String?, checked: Bool) {
       let item = menu.addItem(withTitle: title, action: #selector(selectVoice(_:)), keyEquivalent: "")
       item.target = self
@@ -1085,8 +1119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       for voice in group { add(voice.name, voice.identifier, checked: selected == voice.identifier) }
     }
     menu.addItem(.separator())
-    for voice in OpenAIVoice.allCases {
-      add("OpenAI · \(voice.name) (AI)", voice.identifier, checked: cloud == voice)
+    for voice in CloudVoice.allCases {
+      add("\(voice.provider.name) · \(voice.name) (AI)", voice.identifier, checked: cloud == voice)
     }
   }
 
@@ -1114,7 +1148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
   }
 
-  private func confirmCloudVoice(_ voice: OpenAIVoice, agent: SummaryAgent?, upgrading: Bool) -> Bool {
+  private func confirmCloudVoice(_ voice: CloudVoice, agent: SummaryAgent?, upgrading: Bool) -> Bool {
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
     var details = [String]()
@@ -1122,33 +1156,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       details.append(String(localized: "The default voice now covers selections and agent summaries. Chytanka has selected a local default for safety."))
     }
     if let agent {
-      alert.messageText = String(format: String(localized: "Use OpenAI %@ for %@ summaries?"), voice.name, agent.name)
+      alert.messageText = String(format: String(localized: "Use %@ %@ for %@ summaries?"), voice.provider.name, voice.name, agent.name)
       if agent == .pi {
-        details.append(Self.piCloudNotice)
+        details.append(Self.piCloudNotice(voice.provider))
       } else {
-        details.append(String(format: String(localized: "When enabled, %@ summaries will automatically be sent to OpenAI and use API credits."), agent.name))
+        details.append(String(format: String(localized: "When enabled, %@ summaries will automatically be sent to %@ and use API credits."), agent.name, voice.provider.name))
       }
     } else {
-      alert.messageText = String(format: String(localized: "Use OpenAI %@ as the default voice?"), voice.name)
-      details.append(String(localized: "Selected text will be sent to OpenAI and use API credits."))
+      alert.messageText = String(format: String(localized: "Use %@ %@ as the default voice?"), voice.provider.name, voice.name)
+      details.append(String(format: String(localized: "Selected text will be sent to %@ and use API credits."), voice.provider.name))
       for source in SummaryAgent.allCases where voicePreference.overrideIdentifier(for: source) == nil {
-        details.append(String(format: String(localized: "When enabled, %@ summaries will automatically be sent to OpenAI and use API credits."), source.name))
+        details.append(String(format: String(localized: "When enabled, %@ summaries will automatically be sent to %@ and use API credits."), source.name, voice.provider.name))
       }
     }
-    if agent == nil {
+    if let notice = Self.dataNotice(voice.provider) { details.append(notice) }
+    if agent == nil, voice.provider == .openAI {
       details.append(String(localized: "Choosing Stop while OpenAI reads your selection also sends the fixed confirmation “Зупиняюся.” to OpenAI and uses API credits."))
     }
     alert.informativeText = details.joined(separator: "\n\n")
     alert.addButton(withTitle: upgrading ? String(localized: "Keep Local Voice") : String(localized: "Cancel"))
-    alert.addButton(withTitle: String(localized: "Use OpenAI"))
+    alert.addButton(withTitle: Self.useTitle(voice.provider))
     return alert.runModal() == .alertSecondButtonReturn
   }
 
-  @objc func setOpenAIKey() {
+  static func keyTitle(_ provider: CloudProvider) -> String {
+    String(format: String(localized: "Set or Remove %@ API Key…"), provider.name)
+  }
+
+  static func useTitle(_ provider: CloudProvider) -> String { String(format: String(localized: "Use %@"), provider.name) }
+
+  /// What the user should know about the provider besides the price.
+  static func dataNotice(_ provider: CloudProvider) -> String? {
+    guard provider == .gemini else { return nil }
+    return String(localized: "Without billing in Google AI Studio, Google may use the text to improve its products, and people may read it. Turn billing on for the project of your key before you send anything private. Chytanka does not limit the cost.")
+  }
+
+  @objc private func setOpenAIKey() { setKey(of: .openAI) }
+  @objc private func setGeminiKey() { setKey(of: .gemini) }
+
+  func setKey(of provider: CloudProvider) {
     defer { refreshSettings(settingsWindow) }
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
-    alert.messageText = String(localized: "OpenAI API Key")
+    alert.messageText = String(format: String(localized: "%@ API Key"), provider.name)
     alert.informativeText = String(localized: "Paste a project API key. It is stored in this Mac’s Keychain. Use Remove Key to disconnect.")
     let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
     alert.accessoryView = field
@@ -1161,29 +1211,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     field.stringValue = ""
     do {
       if choice == .alertFirstButtonReturn, !key.isEmpty {
-        try OpenAIReader.storeKey(key)
-        keys.replace(with: key)
+        try CloudReader.storeKey(key, for: provider)
+        keys(of: provider).replace(with: key)
       } else if choice == .alertThirdButtonReturn {
-        try OpenAIReader.storeKey("")
-        keys.replace(with: nil)
-        if speaker.activeCloudVoice != nil || selectionInFlight { stopReading() }
+        try CloudReader.storeKey("", for: provider)
+        keys(of: provider).replace(with: nil)
+        if speaker.activeCloudVoice?.provider == provider || selectionInFlight { stopReading() }
         confirmation.cancel()
         feedback.stop()
-        voicePreference.clearCloudSelection()
-        dropCloudVoicesFromPool()
+        voicePreference.clearCloudSelection(of: provider)
+        dropFromPool(provider)
       }
     } catch {
-      showOpenAIError(error)
+      showCloudError(error)
     }
   }
 
-  func showOpenAIError(_ error: Error) {
+  func showCloudError(_ error: Error) {
     if let report { report(error); return }
     Self.afterThisJob {
       NSApp.activate(ignoringOtherApps: true)
       let alert = NSAlert()
       alert.messageText = error is Speaker.PlaybackFailure
-        ? String(localized: "Reading unavailable") : String(localized: "OpenAI reading unavailable")
+        ? String(localized: "Reading unavailable") : String(format: String(localized: "%@ reading unavailable"), CloudReader.provider(of: error).name)
       alert.informativeText = error.localizedDescription
       alert.addButton(withTitle: String(localized: "OK"))
       alert.runModal()
