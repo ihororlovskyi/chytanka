@@ -190,7 +190,7 @@ final class HolosVoicesTests: XCTestCase {
     XCTAssertEqual(delegate.localVoices, system + (paths.personalVoices + paths.presetVoices).map(\.identifier))
     // They are listed, and only a checked one is picked at random.
     XCTAssertEqual(delegate.pooledVoices, system)
-    delegate.setPooled(HolosVoice(name: "Speaker_2").identifier, included: true)
+    delegate.setPooled([HolosVoice(name: "Speaker_2").identifier], included: true)
     XCTAssertEqual(delegate.readyVoices, system + [HolosVoice(name: "Speaker_2").identifier])
   }
 

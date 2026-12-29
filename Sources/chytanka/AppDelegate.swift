@@ -347,6 +347,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     settingsWindow.makeKeyAndOrderFront(nil)
   }
 
+  // A sample has its Stop button only here, and summaries wait for it.
+  func windowWillClose(_ notification: Notification) {
+    if notification.object is SettingsWindow, sampleVoice != nil { feedback.stop() }
+  }
+
   // A voice downloaded in System Settings shows up when the user comes back.
   func windowDidBecomeKey(_ notification: Notification) {
     if let window = notification.object as? SettingsWindow { refreshSettings(window) }
@@ -389,7 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   /// The one click that may bring the Keychain dialog up. It sends nothing anywhere.
-  @objc private func allowKeyAccess() {
+  @objc func allowKeyAccess() {
     Task { _ = try? await keys.value(interactive: true) }
   }
 
@@ -714,6 +719,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
   @objc private func toggleSessionVoices() {
     sessionVoices.isEnabled = settingsWindow.sessionVoices.state == .on
+    checkCloudPoolKey()
     freeUnusedHolos()
     refreshSettings(settingsWindow)
   }
@@ -770,7 +776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       let action = plan.connected ? String(localized: "Disconnect") : String(localized: "Connect")
       let preview = NSAlert()
       preview.messageText = "\(action) \(agent.name)?"
-      var details = [plan.file.path + (agent == .pi ? " → before_agent_start / agent_settled" : " → hooks.Stop")]
+      var details = [plan.file.path + (agent == .pi ? " → before_agent_start / agent_settled / session_shutdown" : " → hooks.Stop")]
       if agent == .pi {
         details.append(String(localized: "Pi loads this TypeScript extension in every session. It calls Chytanka’s local Python adapter."))
         details.append(Self.piInstructions)
@@ -796,7 +802,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       if !plan.connected {
         details.append(String(localized: "At each prompt the agent receives the current speech settings. Only a separate paragraph starting with ♆ is read (up to 600 characters)."))
         if agent == .codex {
-          details.append(String(localized: "Review both commands in /hooks before enabling Codex CLI summaries."))
+          details.append(String(localized: "Review the commands in /hooks before enabling Codex CLI summaries."))
         } else if agent == .claude {
           details.append(Self.claudeInstructions)
         }
@@ -818,7 +824,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         instructions.append(String(localized: "Connected. Enable reading separately in Agent Summaries."))
         if agent == .claude { instructions.append(Self.claudeInstructions) }
         if agent == .codex {
-          instructions.append(String(localized: "Restart Codex CLI and review both commands in /hooks."))
+          instructions.append(String(localized: "Restart Codex CLI and review the commands in /hooks."))
         }
       } else if agent == .pi {
         instructions.append(String(localized: "Disconnected."))

@@ -4,7 +4,8 @@ import ChytankaCore
 /// The random pool, its Voices tab and the samples.
 extension AppDelegate {
   private static let holosTitle = "HolosTTS"
-  private static let sample = "Читанка. Перевірки пройшли, збірка готова."
+  /// One sentence, so that a cloud sample is one request.
+  static let sample = "Це Читанка, перевірки пройшли, збірка готова."
 
   private var voicePool: VoicePool { VoicePool(in: settingsDefaults) }
 
@@ -29,11 +30,13 @@ extension AppDelegate {
       // Quietly, only to tell whether the key is there.
       Task { _ = try? await self.keys.value(interactive: false) }
     }
-    window.voicesPane.onInclude = { [weak self] voices, included in
-      for voice in voices where self?.setPooled(voice, included: included) != true { return }
-    }
+    window.voicesPane.onInclude = { [weak self] in self?.setPooled($0, included: $1) }
     window.voicesPane.onPlay = { [weak self] in self?.toggleSample($0) }
-    window.voicesPane.onSetup = { [weak self] in $0 == Self.holosTitle ? Self.showHolosFolder() : self?.setOpenAIKey() }
+    window.voicesPane.onSetup = { [weak self] in
+      if $0 == Self.holosTitle { Self.showHolosFolder() }
+      else if self?.keys.access == .denied { self?.allowKeyAccess() }
+      else { self?.setOpenAIKey() }
+    }
   }
 
   func refreshVoicesPane(_ window: SettingsWindow) {
@@ -50,7 +53,7 @@ extension AppDelegate {
       status: configured ? (keys.access == .denied ? String(localized: "Needs access to the key") : nil)
         : String(localized: "Not configured"),
       note: String(localized: "A sample sends one fixed sentence to OpenAI and uses API credits."),
-      setup: String(localized: "Set or Remove OpenAI API Key…"),
+      setup: keys.access == .denied ? String(localized: "Allow Access…") : String(localized: "Set or Remove OpenAI API Key…"),
       voices: OpenAIVoice.allCases.map { row($0.identifier, $0.name, ready: configured) }))
     var holosGroup = VoiceGroup(title: Self.holosTitle, voices: holos.paths.voices.map { row($0.identifier, $0.name) })
     if let problem = holos.paths.problem {
@@ -69,18 +72,21 @@ extension AppDelegate {
     window.voicesPane.show(groups, hint: hint)
   }
 
-  /// False when the user declined to send summaries to the cloud.
-  @discardableResult
-  func setPooled(_ identifier: String, included: Bool) -> Bool {
+  func setPooled(_ identifiers: [String], included: Bool) {
     defer { refreshSettings(settingsWindow) }
-    if included, OpenAIVoice(identifier: identifier) != nil,
-       !pooledVoices.contains(where: { OpenAIVoice(identifier: $0) != nil }) {
-      guard confirmCloudPool() else { return false }
+    func isCloud(_ identifier: String) -> Bool { OpenAIVoice(identifier: identifier) != nil }
+    if included, identifiers.contains(where: isCloud), !pooledVoices.contains(where: isCloud) {
+      guard confirmCloudPool() else { return }
     }
-    voicePool.set(identifier, included: included, local: firstVoices)
+    let first = firstVoices
+    for identifier in identifiers { voicePool.set(identifier, included: included, local: first) }
     freeUnusedHolos()
+    checkCloudPoolKey()
+  }
+
+  /// Reads the key quietly once the pool needs it: without it in memory no cloud voice is picked.
+  func checkCloudPoolKey() {
     if poolUsesCloud, keys.access == .unknown { Task { _ = try? await keys.value(interactive: false) } }
-    return true
   }
 
   /// Opens the nearest folder that exists. Chytanka creates and downloads nothing there.
