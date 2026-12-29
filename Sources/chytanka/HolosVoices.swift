@@ -51,8 +51,7 @@ struct HolosPaths: Sendable, Equatable {
     for path in [python, runtime + "/stanza", config, model + "/model.safetensors", voices, script]
     where !FileManager.default.fileExists(atPath: path) { return .missing(path) }
     // The package is code that this app starts, so nobody else may be able to change it.
-    let code = [runtime, runtime + "/.venv", runtime + "/.venv/bin", runtime + "/.venv/lib", python, model]
-    for path in code where !Self.isOwn(path) { return .unsafe(path) }
+    for path in [runtime, model, python] where !Self.isPrivate(path) { return .unsafe(path) }
     guard let data = FileManager.default.contents(atPath: config),
           let format = try? JSONDecoder().decode(Format.self, from: data),
           format.format == "holos-mlx", format.format_version == 1 else { return .incompatible(config) }
@@ -64,9 +63,23 @@ struct HolosPaths: Sendable, Equatable {
     let format_version: Int
   }
 
-  private static func isOwn(_ path: String) -> Bool {
-    var info = stat()
-    return stat(path, &info) == 0 && [getuid(), 0].contains(info.st_uid) && info.st_mode & 0o022 == 0
+  /// Whether other users of this Mac are kept out, by the mode of the item or of a folder above it.
+  /// One closed folder protects every file inside, whatever its own mode is.
+  private static func isPrivate(_ path: String) -> Bool {
+    var url = URL(fileURLWithPath: real(path))
+    while url.path != "/" {
+      var info = stat()
+      if stat(url.path, &info) == 0, info.st_uid == getuid(), info.st_mode & 0o077 == 0 { return true }
+      url.deleteLastPathComponent()
+    }
+    return false
+  }
+
+  static func real(_ path: String) -> String {
+    // Unlike resolvingSymlinksInPath, realpath keeps /private, which the sandbox compares with.
+    guard let resolved = realpath(path, nil) else { return path }
+    defer { free(resolved) }
+    return String(cString: resolved)
   }
 
   private var presets: [String]? {
@@ -167,7 +180,7 @@ final class HolosWorker: @unchecked Sendable {
       case .unavailable(.incompatible(let path)):
         return String(format: String(localized: "This version of HolosTTS does not fit Chytanka: %@. No other voice was used."), path)
       case .unavailable(.unsafe(let path)):
-        return String(format: String(localized: "Other users of this Mac can change HolosTTS, so Chytanka does not start it: %@."), path)
+        return String(format: String(localized: "Other users of this Mac can open the HolosTTS folder, so Chytanka does not start it. Make the folder private: %@."), path)
       case .stopped:
         return String(localized: "The local HolosTTS process stopped. No other voice was used.")
       }
@@ -250,26 +263,20 @@ final class HolosWorker: @unchecked Sendable {
     return data
   }
 
-  private static func real(_ path: String) -> String {
-    // Unlike resolvingSymlinksInPath, realpath keeps /private, which the sandbox compares with.
-    guard let resolved = realpath(path, nil) else { return path }
-    defer { free(resolved) }
-    return String(cString: resolved)
-  }
-
   /// The only folder besides the shader cache where the process may write.
-  private static let scratch = real(NSTemporaryDirectory()) + "/chytanka-holos"
+  private static let scratch = HolosPaths.real(NSTemporaryDirectory()) + "/chytanka-holos"
 
   private static let shaderCache: String = {
     var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
     confstr(_CS_DARWIN_USER_CACHE_DIR, &buffer, buffer.count)
-    return real(String(cString: buffer)) + "/com.apple.metal"
+    return HolosPaths.real(String(cString: buffer)) + "/com.apple.metal"
   }()
 
   /// macOS lets a child process use the permissions of its parent. Without the system services of the
   /// session it has no Accessibility: it cannot read other apps or press keys. It also has no network,
   /// starts no other program and sees nothing of the home folder but its own files.
   @Sendable static func sandboxed(_ paths: HolosPaths) -> Command {
+    let real = HolosPaths.real
     let values = [
       "PYTHON": paths.python, "PYTHON_REAL": real(paths.python), "SCRIPT": real(paths.script),
       "RUNTIME": real(paths.runtime), "MODEL": real(paths.model), "LIBRARY": real(paths.library),

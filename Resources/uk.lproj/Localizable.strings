@@ -112,7 +112,7 @@
 "Optional voices that work without the internet. Put a compatible package into the Chytanka folder: holos with the model and holos-runtime with its Python." = "Необов’язкові голоси, що працюють без інтернету. Покладіть сумісний пакет у теку Chytanka: holos із моделлю та holos-runtime з її Python.";
 "HolosTTS on this Mac lacks: %@. No other voice was used." = "На цьому Mac для HolosTTS бракує: %@. Інший голос не використано.";
 "This version of HolosTTS does not fit Chytanka: %@. No other voice was used." = "Ця версія HolosTTS не підходить Читанці: %@. Інший голос не використано.";
-"Other users of this Mac can change HolosTTS, so Chytanka does not start it: %@." = "HolosTTS можуть змінити інші користувачі цього Mac, тому Читанка його не запускає: %@.";
+"Other users of this Mac can open the HolosTTS folder, so Chytanka does not start it. Make the folder private: %@." = "Теку HolosTTS можуть відкрити інші користувачі цього Mac, тому Читанка його не запускає. Закрийте теку для інших: %@.";
 "The local HolosTTS process stopped. No other voice was used." = "Локальний процес HolosTTS зупинився. Інший голос не використано.";
 "Needs access to the key" = "Потрібен доступ до ключа";
 "A sample sends one fixed sentence to OpenAI and uses API credits." = "Прослуховування надсилає одне незмінне речення до OpenAI й витрачає кредити API.";

@@ -17,6 +17,9 @@ public struct VoicePool {
     return known.filter(pool.contains)
   }
 
+  /// Chosen by the user, whether or not the voice is on this Mac now.
+  public func holds(_ identifier: String) -> Bool { chosen?.contains(identifier) == true }
+
   /// `local` is what an untouched pool holds: the first change must not drop the rest of it.
   public func set(_ identifier: String, included: Bool, local: [String]) {
     var pool = (chosen ?? local).filter { $0 != identifier }

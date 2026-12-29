@@ -17,6 +17,12 @@ extension AppDelegate {
     voicePool.voices(among: localVoices + OpenAIVoice.allCases.map(\.identifier), local: firstVoices)
   }
 
+  /// A session keeps its HolosTTS voice even when the package or the profile is gone: it stays silent,
+  /// and its summaries never move to another voice, least of all to a cloud.
+  func keepsVoice(_ identifier: String) -> Bool {
+    pooledVoices.contains(identifier) || HolosVoice(identifier: identifier) != nil && voicePool.holds(identifier)
+  }
+
   /// The voices a new session may get. A cloud voice needs its key in memory: a summary never asks for it.
   var readyVoices: [String] { pooledVoices.filter { OpenAIVoice(identifier: $0) == nil || keys.isReady } }
 

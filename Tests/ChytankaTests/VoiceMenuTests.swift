@@ -11,6 +11,7 @@ final class VoiceMenuTests: XCTestCase {
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let delegate = AppDelegate(settingsDefaults: defaults)
+    delegate.holos = HolosWorker(paths: HolosPaths(runtime: "/none", model: "/none", script: "/none"))
     let window = delegate.settingsWindow
     let popups = [window.voice] + SummaryAgent.allCases.compactMap { window.agents[$0]?.voice }
     XCTAssertEqual(popups.count, 4)

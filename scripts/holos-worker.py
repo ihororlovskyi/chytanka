@@ -47,16 +47,17 @@ def resolve(name):
 
 def pieces(text, limit=240):
   """A longer sentence is read in parts: 3000 characters at once take 7 GB."""
-  words = text.split()
+  # A word longer than a part, such as an address, is cut and nothing of it is lost.
+  words = [word[i:i + limit] for word in text.split() for i in range(0, len(word), limit)]
   while words:
     size = length = 0
-    while size < len(words) and (size == 0 or length + len(words[size]) < limit):
+    while size < len(words) and (size == 0 or length + len(words[size]) <= limit):
       length += len(words[size]) + 1
       size += 1
     if size < len(words):
       # Prefer the last pause of the second half to a cut between any two words.
       size = next((i for i in range(size, size // 2, -1) if words[i - 1][-1] in ",;:-–—"), size)
-    yield " ".join(words[:size])[:4 * limit]
+    yield " ".join(words[:size])
     words = words[size:]
 
 

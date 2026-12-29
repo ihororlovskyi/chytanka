@@ -29,8 +29,9 @@ final class HolosVoicesTests: XCTestCase {
   }
 
   /// A package of the right shape without a model. `python` is a shell script that stands for Python.
-  private func package(python: String = "exec /bin/sleep 30", presets: [String]? = ["Speaker_10", "Speaker_2"]) throws -> HolosPaths {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  private func package(python: String = "exec /bin/sleep 30", presets: [String]? = ["Speaker_10", "Speaker_2"],
+                       in parent: URL = FileManager.default.temporaryDirectory) throws -> HolosPaths {
+    let folder = parent.appendingPathComponent(UUID().uuidString)
     addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
     let bin = folder.appendingPathComponent(".venv/bin")
     for path in [bin, folder.appendingPathComponent("stanza"), folder.appendingPathComponent(".venv/lib")] {
@@ -216,9 +217,6 @@ final class HolosVoicesTests: XCTestCase {
     XCTAssertEqual(old.problem, .incompatible(old.model + "/config.json"))
     shown = try group(old)
     XCTAssertEqual(shown.status, "Not ready")
-    let shared = try package()
-    try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: shared.runtime + "/.venv/bin")
-    XCTAssertEqual(shared.problem, .unsafe(shared.runtime + "/.venv/bin"))
     let broken = try package(presets: nil)
     XCTAssertEqual(broken.problem, .incompatible(broken.model + "/voices.npz"))
 
@@ -236,6 +234,48 @@ final class HolosVoicesTests: XCTestCase {
     XCTAssertEqual(all.state, .on)
     all.performClick(nil)
     XCTAssertEqual(all.state, .off)
+  }
+
+  func testPackageThatOthersCanOpenIsNeverStarted() async throws {
+    // The temporary folder of the user is closed to others, /tmp is not.
+    let paths = try package(in: URL(fileURLWithPath: "/tmp"))
+    XCTAssertEqual(paths.problem, .unsafe(paths.runtime))
+    let worker = HolosWorker(paths: paths, command: Self.direct)
+    do { _ = try await worker.audio("Тест.", voice: HolosVoice(name: "Speaker_2")); XCTFail() }
+    catch { XCTAssertTrue(error.localizedDescription.contains(paths.runtime)) }
+    XCTAssertFalse(worker.isRunning)
+    // One closed folder protects what is inside, such as the lock files of uv, which anyone may write.
+    let lock = paths.runtime + "/.venv/.lock"
+    XCTAssertTrue(FileManager.default.createFile(atPath: lock, contents: nil, attributes: [.posixPermissions: 0o666]))
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: paths.runtime)
+    XCTAssertNil(paths.problem)
+  }
+
+  @MainActor
+  func testSessionOfAGoneVoiceStaysSilent() async throws {
+    _ = NSApplication.shared
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let speaker = Speaker(audio: { _, _, _ in XCTFail("Cloud request"); throw CancellationError() },
+                          enqueue: { _, _ in XCTFail("Another voice") })
+    let delegate = AppDelegate(speaker: speaker, settingsDefaults: defaults, keys: OpenAIKey(read: { _ in .key("synthetic") }))
+    delegate.confirmCloudPool = { true }
+    _ = try await delegate.keys.value(interactive: false)
+    delegate.holos = HolosWorker(paths: try package())
+    let holos = HolosVoice(name: "Speaker_2").identifier
+    delegate.setPooled(Speaker.ukrainianVoices().map(\.identifier), included: false)
+    delegate.setPooled([holos], included: true)
+    let sessions = SessionVoices(in: defaults)
+    sessions.isEnabled = true
+    XCTAssertEqual(sessions.voice(for: "1", among: delegate.readyVoices), holos)
+    delegate.setPooled([OpenAIVoice.ash.identifier], included: true)
+    delegate.holos = HolosWorker(paths: HolosPaths(runtime: "/none", model: "/none", script: "/none"))
+    delegate.summaries.isEnabled = true
+    delegate.summaries[.claude] = true
+    delegate.readSummary(.claude, "Готово.", session: "1")
+    try await wait { !speaker.isSpeaking }
+    XCTAssertEqual(sessions.voice(for: "1", among: delegate.readyVoices, keeps: delegate.keepsVoice), holos)
   }
 
   func testPresetNamesOfADamagedArchiveAreRefused() {
@@ -321,6 +361,7 @@ final class HolosVoicesTests: XCTestCase {
 
   func testEveryLocalVoiceSoundsDifferent() async throws {
     let paths = try paths()
+    XCTAssertLessThan(ContinuousClock().measure { _ = paths.voices }, .milliseconds(100), "read on the main thread")
     let worker = HolosWorker(paths: paths)
     let voices = paths.personalVoices + paths.presetVoices
     var sounds = Set<Data>()

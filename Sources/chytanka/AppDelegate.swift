@@ -600,7 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     speaker.clearCompletion()
     let speed = ReadingSpeed.current(in: settingsDefaults)
     // A cloud voice without its key stays with the session, and Lesya reads for it as after any cloud failure.
-    let own = sessionVoices.isEnabled ? sessionVoices.voice(for: session, among: readyVoices, keeping: pooledVoices) : nil
+    let own = sessionVoices.isEnabled ? sessionVoices.voice(for: session, among: readyVoices, keeps: keepsVoice) : nil
     if let voice = HolosVoice(identifier: own ?? voicePreference.effectiveIdentifier(for: agent)) {
       readHolos(text, voice: voice) { _ in log.error("Agent summary playback failed") }
       return
@@ -955,6 +955,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   func showHolosError(_ error: Error) {
+    if let report { report(error); return }
     Self.afterThisJob {
       NSApp.activate(ignoringOtherApps: true)
       let alert = NSAlert()
