@@ -1,9 +1,11 @@
 import AppKit
 import ChytankaCore
 
-/// One window with two screens: the main settings and Agent Summaries.
+/// One window with two tabs, General and Voices. Agent Summaries is a second screen of General.
 @MainActor
-final class SettingsWindow: NSWindow {
+final class SettingsWindow: NSWindow, NSToolbarDelegate {
+  enum Page { case main, agents, voices }
+
   struct AgentControls {
     let read: NSButton
     let voice: NSPopUpButton
@@ -20,7 +22,7 @@ final class SettingsWindow: NSWindow {
   let summaries = NSSwitch()
   let agentsRow = SettingsLinkRow(title: String(localized: "Agents & Voices"),
                                   subtitle: SummaryAgent.allCases.map(\.name).joined(separator: ", "))
-  let sessionVoices = SettingsWindow.checkbox(String(localized: "Random Local Voice for Each Session"))
+  let sessionVoices = SettingsWindow.checkbox(String(localized: "Random Voice for Each Session"))
   let agents: [SummaryAgent: AgentControls]
   let keyNotice = NSTextField(wrappingLabelWithString: "")
   let allowKey = NSButton(title: String(localized: "Allow Access…"), target: nil, action: nil)
@@ -32,7 +34,13 @@ final class SettingsWindow: NSWindow {
   private let backAccessory = NSTitlebarAccessoryViewController()
   private lazy var mainScreen = makeMainScreen()
   private lazy var agentsScreen = makeAgentsScreen()
-  private(set) var showsAgents = false
+  let voicesPane = VoicesPane(width: SettingsWindow.width)
+  private(set) var page = Page.main
+  var showsAgents: Bool { page == .agents }
+  /// Called when the Voices tab opens.
+  var onShowVoices: (() -> Void)?
+
+  private static let generalTab = NSToolbarItem.Identifier("general"), voicesTab = NSToolbarItem.Identifier("voices")
 
   private static let width: CGFloat = 440
   private static let controlWidth: CGFloat = 215
@@ -74,6 +82,12 @@ final class SettingsWindow: NSWindow {
     back.frame = NSRect(x: 0, y: 0, width: 32, height: 28)
     backAccessory.view = back
     backAccessory.layoutAttribute = .left
+    let tabs = NSToolbar(identifier: "settings")
+    tabs.delegate = self
+    tabs.allowsUserCustomization = false
+    tabs.displayMode = .iconAndLabel
+    toolbar = tabs
+    toolbarStyle = .preference
     show(agents: false)
     center()
   }
@@ -89,7 +103,7 @@ final class SettingsWindow: NSWindow {
     keyRow.isHidden = keyAccess == .unknown || keyAccess == .ready
     // A missing key is added from the Voice list; there is nothing to allow.
     allowKey.isHidden = keyAccess != .denied
-    if !showsAgents { show(agents: false) }
+    if page == .main { show(.main) }
   }
 
   func select(_ value: ReadingSpeed) {
@@ -103,20 +117,45 @@ final class SettingsWindow: NSWindow {
   @objc private func openAgents() { show(agents: true) }
   @objc private func openMain() { show(agents: false) }
 
-  func show(agents: Bool) {
-    showsAgents = agents
+  @objc private func openVoices() { show(.voices) }
+
+  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.generalTab, Self.voicesTab] }
+  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.generalTab, Self.voicesTab] }
+  func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [Self.generalTab, Self.voicesTab] }
+
+  func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier identifier: NSToolbarItem.Identifier,
+               willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+    let item = NSToolbarItem(itemIdentifier: identifier), general = identifier == Self.generalTab
+    item.label = general ? String(localized: "General") : String(localized: "Voices")
+    item.image = NSImage(systemSymbolName: general ? "gearshape" : "waveform", accessibilityDescription: nil)
+    item.target = self
+    item.action = general ? #selector(openMain) : #selector(openVoices)
+    return item
+  }
+
+  func show(agents: Bool) { show(agents ? .agents : .main) }
+
+  func show(_ page: Page) {
+    let agents = page == .agents, opened = page == .voices && self.page != .voices
+    self.page = page
+    toolbar?.selectedItemIdentifier = page == .voices ? Self.voicesTab : Self.generalTab
     title = agents ? String(localized: "Agent Summaries") : String(localized: "Chytanka Settings")
     if let index = titlebarAccessoryViewControllers.firstIndex(of: backAccessory) {
       if !agents { removeTitlebarAccessoryViewController(at: index) }
     } else if agents {
       addTitlebarAccessoryViewController(backAccessory)
     }
-    let screen = agents ? agentsScreen : mainScreen
+    let content: NSView = switch page {
+    case .main: mainScreen
+    case .agents: agentsScreen
+    case .voices: voicesPane
+    }
     let top = frame.maxY
-    contentView = screen
-    setContentSize(screen.fittingSize)
+    contentView = content
+    setContentSize(content.fittingSize)
     // Keep the title bar in place when the two screens differ in height.
     if isVisible { setFrameTopLeftPoint(NSPoint(x: frame.minX, y: top)) }
+    if opened { onShowVoices?() }
   }
 
   private func makeMainScreen() -> NSView {
@@ -149,7 +188,7 @@ final class SettingsWindow: NSWindow {
   private func makeAgentsScreen() -> NSView {
     summariesUnavailable.textColor = .secondaryLabelColor
     summariesUnavailable.isHidden = true
-    let shared = Self.section(nil, [Self.row(Self.label(String(localized: "Random Local Voice for Each Session")), sessionVoices)])
+    let shared = Self.section(nil, [Self.row(Self.label(String(localized: "Random Voice for Each Session")), sessionVoices)])
     let sections = SummaryAgent.allCases.compactMap { agent in
       agents[agent].map { controls in
         controls.voice.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
@@ -172,15 +211,15 @@ final class SettingsWindow: NSWindow {
     return label
   }
 
-  private static func row(_ leading: NSView, _ trailing: NSView) -> NSView {
+  static func row(_ leading: NSView, _ trailing: NSView, height: CGFloat = 44) -> NSView {
     let row = NSStackView(views: [leading, NSView(), trailing])
     row.alignment = .centerY
     row.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
-    row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    row.heightAnchor.constraint(greaterThanOrEqualToConstant: height).isActive = true
     return row
   }
 
-  private static func section(_ header: String?, _ rows: [NSView]) -> NSView {
+  static func section(_ header: String?, _ rows: [NSView]) -> NSView {
     let stack = NSStackView()
     stack.orientation = .vertical
     stack.spacing = 0
@@ -224,7 +263,7 @@ final class SettingsWindow: NSWindow {
     return group
   }
 
-  private static func screen(_ sections: [NSView]) -> NSView {
+  static func screen(_ sections: [NSView]) -> NSView {
     let stack = NSStackView(views: sections)
     stack.orientation = .vertical
     stack.alignment = .leading

@@ -56,7 +56,9 @@ public final class AgentSummaries {
 
   /// `unread` reports a reply whose marked summary the hook could not use. `play` gets the agent,
   /// the text and a hash of the session, never its real id.
+  /// `ended` gets the same hash when the agent closes the session, also while reading is off.
   public func listen(home: URL, unread: @escaping (SummaryAgent) -> Void = { _ in },
+                     ended: @escaping (String) -> Void = { _ in },
                      play: @escaping (SummaryAgent, String, String) -> Void) throws {
     let directory = home.appendingPathComponent(".chytanka")
     let path = directory.appendingPathComponent("agent.sock").path
@@ -137,6 +139,10 @@ public final class AgentSummaries {
         if self.isReading(agent) { unread(agent) }
         return true
       }
+      if count == 9, SummaryAgent(rawValue: bytes[0]) != nil {
+        ended(Self.session(bytes))
+        return true
+      }
       guard let self, (34...2048).contains(count), let agent = SummaryAgent(rawValue: bytes[0]) else { return true }
       // One agent byte + 8 bytes of the session hash + 24 of the turn hash + bounded UTF-8 speech.
       let key = Data(bytes.prefix(33))
@@ -144,13 +150,18 @@ public final class AgentSummaries {
       self.recent = self.recent.filter { now - $0.value < 60 }
       guard self.recent.updateValue(now, forKey: key) == nil, self.isReading(agent),
             let text = String(bytes: bytes[33..<count], encoding: .utf8), text.count <= 600 else { return true }
-      play(agent, text, bytes[1..<9].map { String(format: "%02x", $0) }.joined())
+      play(agent, text, Self.session(bytes))
       return true
     }
     self.receive = receive
     reader.setEventHandler { while receive() {} }
     source = reader
     reader.resume()
+  }
+
+  /// The 8 bytes of the session hash that follow the agent byte.
+  private static func session(_ bytes: [UInt8]) -> String {
+    bytes[1..<9].map { String(format: "%02x", $0) }.joined()
   }
 
   deinit { source?.cancel() }

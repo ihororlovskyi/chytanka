@@ -65,8 +65,8 @@ final class AgentSummariesTests: XCTestCase {
     _ = voice.migrateToSharedVoice()
     var spoken: [String] = []
     var unread: [SummaryAgent] = []
-    var sessions: [String] = []
-    try summaries.listen(home: home, unread: { unread.append($0) }, play: { _, text, session in
+    var sessions: [String] = [], ended: [String] = []
+    try summaries.listen(home: home, unread: { unread.append($0) }, ended: { ended.append($0) }, play: { _, text, session in
       sessions.append(session)
       spoken.append((voice.cloudVoice?.rawValue ?? "local") + "/" + text)
     })
@@ -188,6 +188,15 @@ final class AgentSummariesTests: XCTestCase {
     XCTAssertEqual(spoken.count, count + 2)
     XCTAssertEqual(Set(sessions).count, 2)
     XCTAssertTrue(sessions.allSatisfy { $0.count == 16 })
+    // The end of a session carries the same hash, also while reading is off, and plays nothing.
+    summaries.isEnabled = false
+    for mode in ["codex-end", "claude-parallel-end", "claude-summary-end", "pi-end"] {
+      try await finish([send("", event: "SessionEnd", mode: mode, session: "another")])
+    }
+    try await finish([send("", event: "Stop", mode: "codex-end", session: "another")])
+    summaries.isEnabled = true
+    XCTAssertEqual(ended, Array(repeating: try XCTUnwrap(sessions.last), count: 4))
+    XCTAssertEqual(spoken.count, count + 2)
     XCTAssertTrue(summaries[.codex] && !summaries[.claude])
   }
 

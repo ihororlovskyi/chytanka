@@ -131,11 +131,19 @@ for just that agent. Choose **Use Default Voice** to follow future changes
 to the default. If an explicitly selected local voice becomes unavailable,
 that agent stays silent until the voice returns or you choose another one.
 
-Turn on **Random Local Voice for Each Session** in the same place to tell sessions
-apart by ear. Each agent session gets a random local voice that no other recent
-session has, and keeps it, also after Chytanka restarts. OpenAI voices are never picked. While
+Turn on **Random Voice for Each Session** in the same place to tell sessions
+apart by ear. Each agent session gets a random voice that no other active
+session has, and keeps it until the session ends, also after Chytanka restarts. While
 the option is on, the voices chosen for each agent wait unchanged. When there are
 more sessions than voices, the one unheard for the longest time is used again.
+Disconnect and reconnect an agent connected before v0.0.12, so that it reports the end of a
+session. Without that its voice becomes free only when other sessions need it.
+
+**Settings… → Voices** lists all voices by provider. Check a voice to include it in the random
+selection and press the triangle to hear it. At first only local voices are checked. An OpenAI voice joins
+when you check it and confirm that summaries may be sent to OpenAI, and it is picked only while its key
+can be used. A voice you uncheck can still be chosen by hand. When no checked voice is ready, each agent is
+read with its own voice. A sample of an OpenAI voice sends one fixed sentence and uses API credits.
 
 A new build may need your permission to read the OpenAI key. Agent summaries
 never open the macOS password dialog: until you allow it, the local Ukrainian

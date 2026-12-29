@@ -158,6 +158,23 @@ def notify_unread(mode):
     send(client, bytes([source(mode), 0]), str(endpoint()))
 
 
+def session_key(session, mode):
+  # Stays the same for the whole session, so the app can give it its own voice.
+  return bytes([source(mode)]) + hashlib.sha256(session.encode()).digest()[:8]
+
+
+def notify_ended(event, mode):
+  # Only the hash of the session: its voice is free for another one.
+  if not isinstance(event, dict) or event.get("hook_event_name") != "SessionEnd":
+    return
+  session = event.get("session_id")
+  if not isinstance(session, str) or not session:
+    return
+  with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+    client.setblocking(False)
+    send(client, session_key(session, mode), str(endpoint()))
+
+
 def deliver(event, mode):
   if not isinstance(event, dict) or event.get("hook_event_name") != "Stop":
     return
@@ -182,8 +199,7 @@ def deliver(event, mode):
     if (LESYA if lesya else CHYTANKA) in reply or not lesya and starts(reply, MARK):
       notify_unread(mode)
     return
-  # The first part stays the same for the whole session, so the app can give it its own voice.
-  key = (bytes([source(mode)]) + hashlib.sha256(session.encode()).digest()[:8]
+  key = (session_key(session, mode)
          + hashlib.sha256((session + "\0" + turn).encode()).digest()[:24])
   # Darwin limits local datagrams to 2048 bytes. Drop a partial final UTF-8 scalar.
   body = text.encode()[:2015].decode(errors="ignore").encode()
@@ -201,6 +217,8 @@ if __name__ == "__main__":
       if isinstance(event, dict) and event.get("hook_event_name") == "UserPromptSubmit":
         # A Pi extension connected before the mark knows only the old label and does not say "mark".
         output = instructions(mode[:-7], mode != "pi-prompt" or event.get("mark") is True)
+    elif mode in ("claude-parallel-end", "claude-summary-end", "codex-end", "pi-end"):
+      notify_ended(event, mode[:-4])
     elif mode in ("claude", "claude-lesya", "claude-parallel", "claude-summary", "codex", "pi"):
       deliver(event, mode)
   except (ValueError, OSError, RecursionError):

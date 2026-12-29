@@ -13,6 +13,7 @@ public struct AgentHook {
   public let before: String?
   public let after: String?
   public let promptCommand: String?
+  public let endCommand: String?
   public let connected: Bool
   public let restoresLesya: Bool
   public let parallel: Bool
@@ -55,6 +56,7 @@ public struct AgentHook {
       before = connected ? file.lastPathComponent : nil
       after = connected ? nil : adapter.path
       promptCommand = nil
+      endCommand = nil
       parallel = false
       restoresLesya = false
       return
@@ -125,35 +127,40 @@ public struct AgentHook {
       after = next
       groups.append(["hooks": [["type": "command", "command": next]]])
     }
-    // Older connections only installed Stop. Allow removing them without
-    // assuming ownership of any other UserPromptSubmit command.
-    guard var prompts = (hooks["UserPromptSubmit"] ?? [Object]()) as? [Object] else { throw Failure.invalid }
-    let prompt = (before ?? after!) + "-prompt"
+    // Older connections installed fewer commands. Allow removing them without
+    // assuming ownership of any other command.
+    let base = before ?? after!
+    promptCommand = try Self.toggle(base + "-prompt", event: "UserPromptSubmit", in: &hooks, connected: connected)
+    endCommand = try Self.toggle(base + "-end", event: "SessionEnd", in: &hooks, connected: connected)
+    hooks["Stop"] = groups.isEmpty ? nil : groups
+    root["hooks"] = hooks.isEmpty ? nil : hooks
+    updated = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .withoutEscapingSlashes]) + Data([10])
+  }
+
+  /// Adds the command when connecting and removes it when disconnecting. Returns it when it changes the file.
+  private static func toggle(_ command: String, event: String, in hooks: inout Object, connected: Bool) throws -> String? {
+    guard var groups = (hooks[event] ?? [Object]()) as? [Object] else { throw Failure.invalid }
     var found: (Int, Int)?
-    for (i, group) in prompts.enumerated() {
+    for (i, group) in groups.enumerated() {
       guard let entries = group["hooks"] as? [Object] else { throw Failure.invalid }
       for (j, entry) in entries.enumerated() {
         guard let existing = entry["command"] as? String, existing.contains("agent-stop.py") else { continue }
-        guard connected, found == nil, existing == prompt, entry.count == 2,
+        guard connected, found == nil, existing == command, entry.count == 2,
               entry["type"] as? String == "command" else { throw Failure.conflict }
         found = (i, j)
       }
     }
-    if let (i, j) = found, var entries = prompts[i]["hooks"] as? [Object] {
+    if let (i, j) = found, var entries = groups[i]["hooks"] as? [Object] {
       entries.remove(at: j)
-      if entries.isEmpty && prompts[i].count == 1 { prompts.remove(at: i) }
-      else { prompts[i]["hooks"] = entries }
-      promptCommand = prompt
+      if entries.isEmpty && groups[i].count == 1 { groups.remove(at: i) }
+      else { groups[i]["hooks"] = entries }
     } else if !connected {
-      prompts.append(["hooks": [["type": "command", "command": prompt]]])
-      promptCommand = prompt
+      groups.append(["hooks": [["type": "command", "command": command]]])
     } else {
-      promptCommand = nil
+      return nil
     }
-    if promptCommand != nil { hooks["UserPromptSubmit"] = prompts.isEmpty ? nil : prompts }
-    hooks["Stop"] = groups.isEmpty ? nil : groups
-    root["hooks"] = hooks.isEmpty ? nil : hooks
-    updated = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .withoutEscapingSlashes]) + Data([10])
+    hooks[event] = groups.isEmpty ? nil : groups
+    return command
   }
 
   private static func read(_ file: URL) throws -> Data? {

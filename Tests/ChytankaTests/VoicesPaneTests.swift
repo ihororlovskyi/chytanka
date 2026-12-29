@@ -1,0 +1,180 @@
+import AppKit
+import AVFoundation
+import ChytankaCore
+import XCTest
+@testable import chytanka
+
+/// The Voices tab and the random pool. Nothing sounds, and the key comes from a stand-in.
+final class VoicesPaneTests: XCTestCase {
+  private final class Requests: @unchecked Sendable {
+    private let lock = NSLock()
+    private var voices: [OpenAIVoice] = []
+    func add(_ voice: OpenAIVoice) { lock.lock(); voices.append(voice); lock.unlock() }
+    var all: [OpenAIVoice] { lock.lock(); defer { lock.unlock() }; return voices }
+  }
+
+  @MainActor
+  private final class Rig {
+    let suite = UUID().uuidString
+    let defaults: UserDefaults
+    let requests = Requests()
+    var spoken: [String?] = []
+    var samples: [String?] = []
+    var alerts = 0
+    let speaker: Speaker, delegate: AppDelegate
+
+    init(key: OpenAIKey.Read) {
+      _ = NSApplication.shared
+      defaults = UserDefaults(suiteName: suite)!
+      let requests = requests
+      let cloud: @Sendable (String, OpenAIVoice, Bool) async throws -> Data = { _, voice, _ in
+        requests.add(voice)
+        throw OpenAIReader.Failure.unavailable
+      }
+      var spoke: (String?) -> Void = { _ in }, sampled: (String?) -> Void = { _ in }
+      speaker = Speaker(audio: cloud, enqueue: { spoke($1.voice?.identifier) })
+      delegate = AppDelegate(speaker: speaker, feedback: Speaker(audio: cloud, enqueue: { sampled($1.voice?.identifier) }),
+                             settingsDefaults: defaults, summaryGap: {}, keys: OpenAIKey(read: { _ in key }), report: { _ in })
+      spoke = { [weak self] in self?.spoken.append($0) }
+      sampled = { [weak self] in self?.samples.append($0) }
+      delegate.confirmCloudPool = { [weak self] in self?.alerts += 1; return false }
+      delegate.bindReadingButton(nil)
+      delegate.summaries.isEnabled = true
+      delegate.summaries[.claude] = true
+    }
+
+    func close() {
+      speaker.stop()
+      delegate.feedback.stop()
+      defaults.removePersistentDomain(forName: suite)
+    }
+
+    var pane: VoicesPane { delegate.settingsWindow.voicesPane }
+    func row(_ voice: String) throws -> VoicesPane.Controls { try XCTUnwrap(pane.controls[voice]) }
+
+    func wait(_ condition: () -> Bool) async throws {
+      let limit = ContinuousClock.now + .seconds(3)
+      while !condition(), ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+      XCTAssertTrue(condition())
+    }
+  }
+
+  private let ash = OpenAIVoice.ash.identifier, sage = OpenAIVoice.sage.identifier
+
+  @MainActor
+  func testTabShowsEveryVoiceByProvider() async throws {
+    let rig = Rig(key: .missing)
+    defer { rig.close() }
+    let window = rig.delegate.settingsWindow
+    XCTAssertEqual(window.toolbar?.items.map(\.label), ["General", "Voices"])
+    window.show(.voices)
+    XCTAssertTrue(window.contentView === rig.pane)
+    XCTAssertEqual(window.toolbar?.selectedItemIdentifier?.rawValue, "voices")
+    XCTAssertEqual(rig.pane.groups.map(\.title).prefix(2), ["Apple", "OpenAI"])
+    XCTAssertEqual(rig.pane.groups[0].voices.map(\.identifier), Speaker.ukrainianVoices().map(\.identifier))
+    XCTAssertEqual(rig.pane.groups[1].voices.map(\.name), ["Marin", "Cedar", "Coral", "Sage", "Ash"])
+    try await rig.wait { rig.pane.groups[1].status == "Not configured" }
+    XCTAssertFalse(try rig.row(ash).include.isEnabled || rig.row(ash).play.isEnabled)
+    XCTAssertNotNil(rig.pane.setupButtons["OpenAI"])
+    window.show(.main)
+    XCTAssertEqual(window.toolbar?.selectedItemIdentifier?.rawValue, "general")
+  }
+
+  @MainActor
+  func testCloudVoiceJoinsOnlyWithConsentAndIsKept() async throws {
+    let rig = Rig(key: .key("synthetic"))
+    defer { rig.close() }
+    rig.delegate.settingsWindow.show(.voices)
+    try await rig.wait { rig.delegate.keys.isReady }
+    let local = Speaker.ukrainianVoices().map(\.identifier)
+    XCTAssertEqual(rig.delegate.pooledVoices, local)
+    try rig.row(ash).include.performClick(nil)
+    XCTAssertEqual(rig.alerts, 1)
+    XCTAssertEqual(rig.delegate.pooledVoices, local)
+    XCTAssertEqual(try rig.row(ash).include.state, .off, "a declined choice does not stay visible")
+
+    rig.delegate.confirmCloudPool = { rig.alerts += 1; return true }
+    try rig.row(ash).include.performClick(nil)
+    try rig.row(sage).include.performClick(nil)
+    XCTAssertEqual(rig.alerts, 2, "asked once for the provider")
+    XCTAssertEqual(rig.delegate.pooledVoices, local + [sage, ash])
+    let reopened = AppDelegate(settingsDefaults: rig.defaults, keys: OpenAIKey(read: { _ in .missing }))
+    XCTAssertEqual(reopened.pooledVoices, local + [sage, ash])
+    XCTAssertEqual(reopened.readyVoices, local, "no key, no random pick")
+    // Out of the pool a voice can still be chosen by hand.
+    for voice in local { try rig.row(voice).include.performClick(nil) }
+    XCTAssertEqual(rig.delegate.pooledVoices, [sage, ash])
+    XCTAssertTrue(local.allSatisfy { id in rig.delegate.settingsWindow.voice.itemArray.contains { $0.title == Speaker.ukrainianVoices().first { $0.identifier == id }.map(Speaker.title) } })
+    rig.delegate.dropCloudVoicesFromPool()
+    XCTAssertEqual(rig.delegate.pooledVoices, [])
+    XCTAssertEqual(rig.requests.all, [], "choosing sends nothing")
+  }
+
+  @MainActor
+  func testSessionsUseThePoolAndAnEmptyPoolTheVoiceOfTheAgent() async throws {
+    let rig = Rig(key: .key("synthetic"))
+    defer { rig.close() }
+    let local = Speaker.ukrainianVoices().map(\.identifier)
+    try XCTSkipIf(local.isEmpty, "Requires a Ukrainian system voice")
+    _ = try await rig.delegate.keys.value(interactive: false)
+    rig.delegate.confirmCloudPool = { true }
+    let window = rig.delegate.settingsWindow
+    window.sessionVoices.performClick(nil)
+    for voice in local { rig.delegate.setPooled(voice, included: false) }
+    XCTAssertTrue(rig.pane.hint.stringValue.hasPrefix("No checked voice"))
+    XCTAssertEqual(window.agents[.claude]?.voice.isEnabled, true)
+    rig.delegate.readSummary(.claude, "Готово.", session: "1")
+    XCTAssertEqual(rig.spoken, [local[0]])
+    rig.speaker.stop()
+
+    rig.delegate.setPooled(ash, included: true)
+    XCTAssertEqual(window.agents[.claude]?.voice.isEnabled, false)
+    try await rig.wait { !rig.speaker.isSpeaking }
+    rig.delegate.readSummary(.claude, "Готово.", session: "1")
+    // The cloud fails, and Lesya reads it as after any cloud failure.
+    try await rig.wait { rig.spoken.count == 2 }
+    XCTAssertEqual(rig.requests.all, [.ash])
+    XCTAssertEqual(rig.spoken.last, local[0])
+  }
+
+  @MainActor
+  func testSamplePlaysTheChosenVoiceAndNeverOverAReading() async throws {
+    let rig = Rig(key: .key("synthetic"))
+    defer { rig.close() }
+    let voice = try XCTUnwrap(Speaker.ukrainianVoices().last?.identifier)
+    try rig.row(voice).play.performClick(nil)
+    XCTAssertEqual(rig.samples, [voice])
+    XCTAssertEqual(rig.delegate.sampleVoice, voice)
+    // A summary waits for the sample.
+    rig.delegate.readSummary(.claude, "Готово.", session: "1")
+    XCTAssertEqual(rig.spoken, [])
+    try rig.row(voice).play.performClick(nil)
+    XCTAssertNil(rig.delegate.sampleVoice)
+    try await rig.wait { rig.spoken.count == 1 }
+    try rig.row(voice).play.performClick(nil)
+    XCTAssertEqual(rig.samples.count, 1, "nothing starts over a reading")
+    XCTAssertTrue(rig.speaker.isSpeaking)
+    rig.speaker.stop()
+    try rig.row(ash).play.performClick(nil)
+    try await rig.wait { rig.requests.all == [.ash] && rig.delegate.sampleVoice == nil }
+    XCTAssertEqual(rig.samples.count, 1, "a failed cloud sample has no other voice")
+  }
+
+  @MainActor
+  func testEndedSessionFreesItsVoiceAfterItsLastSummary() async throws {
+    let rig = Rig(key: .missing)
+    defer { rig.close() }
+    let session = SessionVoices(in: rig.defaults)
+    func remembered() -> [String] { (rig.defaults.array(forKey: "chytanka.sessionVoices") as? [[String]] ?? []).map { $0[0] } }
+    session.isEnabled = true
+    try XCTSkipIf(rig.delegate.localVoices.isEmpty, "Requires a Ukrainian system voice")
+    rig.delegate.readSummary(.claude, "Перше.", session: "1")
+    rig.delegate.readSummary(.claude, "Друге.", session: "2")
+    rig.delegate.endSession("1")
+    rig.delegate.endSession("2")
+    XCTAssertEqual(remembered(), [], "the first is playing and keeps its voice only in the player")
+    rig.speaker.stop()
+    try await rig.wait { rig.spoken.count == 2 }
+    XCTAssertEqual(remembered(), [], "freed after the summary that waited")
+  }
+}

@@ -91,4 +91,9 @@ assert.equal(sent.length, 0);
 await run([marked, answer("Ordinary answer\n\n" + label + " Готово.")]);
 assert.deepEqual(sent, [{ hook_event_name: "Stop", session_id: "synthetic", turn_id: "42",
   last_assistant_message: label + " Готово." }]);
+sent.length = 0;
+await handlers.session_shutdown({ reason: "reload" }, ctx);
+assert.equal(sent.length, 0);
+await handlers.session_shutdown({ reason: "quit" }, ctx);
+assert.deepEqual(sent, [{ hook_event_name: "SessionEnd", session_id: "synthetic" }]);
 console.log("Pi event tests passed");

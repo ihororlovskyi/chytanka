@@ -77,4 +77,12 @@ export default function chytanka(pi: ExtensionAPI) {
       });
     } catch { /* Notification only. */ }
   });
+
+  // Frees the voice of the session. A reload keeps the session and its voice.
+  pi.on("session_shutdown", async (event, ctx) => {
+    if (event.reason === "reload") return;
+    try {
+      await send("pi-end", { hook_event_name: "SessionEnd", session_id: ctx.sessionManager.getSessionId() });
+    } catch { /* Notification only. */ }
+  });
 }
