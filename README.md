@@ -76,7 +76,7 @@ off. Connecting and disconnecting work in the app without editing JSON.
   Lesya Stop hook and adds Chytanka separately. Restart Claude Code.
   Disconnect removes only Chytanka. For an older connection that replaced
   Lesya, Disconnect restores Lesya unless it is already present.
-- **Codex CLI** uses `~/.codex/hooks.json`. Restart the CLI and review both
+- **Codex CLI** uses `~/.codex/hooks.json`. Restart the CLI and review the
   commands in [`/hooks`](https://developers.openai.com/codex/hooks/).
   Untrusted commands are skipped. Codex Desktop and cloud sessions are unverified.
 - **Pi** (tested with CLI 1.10.0) loads `~/.pi/agent/extensions/chytanka.ts`.

@@ -161,6 +161,33 @@ final class VoicesPaneTests: XCTestCase {
   }
 
   @MainActor
+  func testKeyIsReadWhenRandomVoicesAreTurnedOnLater() async throws {
+    let rig = Rig(key: .key("synthetic"))
+    defer { rig.close() }
+    // Chosen in an earlier run, with the switch off.
+    VoicePool(in: rig.defaults).set(ash, included: true, local: [])
+    XCTAssertEqual(rig.delegate.readyVoices, [])
+    XCTAssertEqual(rig.delegate.keys.access, .unknown)
+    rig.delegate.settingsWindow.sessionVoices.performClick(nil)
+    try await rig.wait { rig.delegate.readyVoices == [ash] }
+  }
+
+  @MainActor
+  func testSampleIsOneRequestAndEndsWithTheWindow() async throws {
+    XCTAssertEqual(SentenceSplitter.split(AppDelegate.sample).count, 1)
+    let rig = Rig(key: .denied)
+    defer { rig.close() }
+    let voice = try XCTUnwrap(Speaker.ukrainianVoices().first?.identifier), window = rig.delegate.settingsWindow
+    try rig.row(voice).play.performClick(nil)
+    XCTAssertEqual(rig.delegate.sampleVoice, voice)
+    rig.delegate.windowWillClose(Notification(name: NSWindow.willCloseNotification, object: window))
+    XCTAssertNil(rig.delegate.sampleVoice)
+    XCTAssertFalse(rig.delegate.feedback.isSpeaking)
+    window.show(.voices)
+    try await rig.wait { rig.pane.setupButtons["OpenAI"]?.title == "Allow Access…" }
+  }
+
+  @MainActor
   func testEndedSessionFreesItsVoiceAfterItsLastSummary() async throws {
     let rig = Rig(key: .missing)
     defer { rig.close() }

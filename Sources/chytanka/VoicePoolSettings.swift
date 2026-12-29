@@ -3,7 +3,8 @@ import ChytankaCore
 
 /// The random pool, its Voices tab and the samples.
 extension AppDelegate {
-  private static let sample = "Читанка. Перевірки пройшли, збірка готова."
+  /// One sentence, so that a cloud sample is one request.
+  static let sample = "Це Читанка, перевірки пройшли, збірка готова."
 
   private var voicePool: VoicePool { VoicePool(in: settingsDefaults) }
 
@@ -28,7 +29,9 @@ extension AppDelegate {
     }
     window.voicesPane.onInclude = { [weak self] in self?.setPooled($0, included: $1) }
     window.voicesPane.onPlay = { [weak self] in self?.toggleSample($0) }
-    window.voicesPane.onSetup = { [weak self] _ in self?.setOpenAIKey() }
+    window.voicesPane.onSetup = { [weak self] _ in
+      if self?.keys.access == .denied { self?.allowKeyAccess() } else { self?.setOpenAIKey() }
+    }
   }
 
   func refreshVoicesPane(_ window: SettingsWindow) {
@@ -45,7 +48,7 @@ extension AppDelegate {
       status: configured ? (keys.access == .denied ? String(localized: "Needs access to the key") : nil)
         : String(localized: "Not configured"),
       note: String(localized: "A sample sends one fixed sentence to OpenAI and uses API credits."),
-      setup: String(localized: "Set or Remove OpenAI API Key…"),
+      setup: keys.access == .denied ? String(localized: "Allow Access…") : String(localized: "Set or Remove OpenAI API Key…"),
       voices: OpenAIVoice.allCases.map { row($0.identifier, $0.name, ready: configured) }))
 #if CHYTANKA_HOLOS
     if let paths = holos.paths, paths.missing == nil {
@@ -71,6 +74,11 @@ extension AppDelegate {
 #if CHYTANKA_HOLOS
     freeUnusedHolos()
 #endif
+    checkCloudPoolKey()
+  }
+
+  /// Reads the key quietly once the pool needs it: without it in memory no cloud voice is picked.
+  func checkCloudPoolKey() {
     if poolUsesCloud, keys.access == .unknown { Task { _ = try? await keys.value(interactive: false) } }
   }
 
