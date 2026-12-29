@@ -10,7 +10,12 @@ let log = Logger(subsystem: "com.ihororlovskyi.chytanka", category: "app")
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
   private let voicePreference: VoicePreference
   private let translationPreference: TranslationPreference
-  private let sessionVoices: SessionVoices
+  let sessionVoices: SessionVoices
+  /// The voice whose sample is playing on the Voices tab.
+  var sampleVoice: String?
+  /// Sessions that ended while their summaries still wait. Their voices are freed after that.
+  private var endedSessions: Set<String> = []
+  var confirmCloudPool: @MainActor () -> Bool = { AppDelegate.askForCloudPool() }
   /// Set by Control-Escape, cleared once the first sound of that reading is logged.
   private var readRequestedAt: ContinuousClock.Instant?
   private var readRoute = ""
@@ -30,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private var statusItem: NSStatusItem?
   private(set) lazy var statusMenu = makeMenu()
   private let confirmation = StopConfirmation()
-  private let feedback: Speaker // Local prompts don't count as selection playback.
+  let feedback: Speaker // Local prompts don't count as selection playback.
   private var selectionInFlight = false
   private var selectionCancelled = false
   private var hotKey: HotKey?
@@ -56,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private var report: ((Error) -> Void)?
   /// Counts accepted summaries, for the log.
   private var summaryCount = 0
-  private let keys: OpenAIKey
+  let keys: OpenAIKey
   private let note: (String) -> Void
   /// Accepted summaries, in arrival order, waiting for the one player.
   private var waitingSummaries: [(agent: SummaryAgent, number: Int, text: String, session: String)] = []
@@ -72,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private let stallTimer: @Sendable () async throws -> Void
   private let confirmationAudio: @MainActor (String, OpenAIVoice) async throws -> Data
   private let speaker: Speaker
-  private let settingsDefaults: UserDefaults
+  let settingsDefaults: UserDefaults
   private weak var readingButton: NSButton?
   private let updater: Updater
   private let canReadSelection: @MainActor () -> Bool
@@ -180,6 +185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     do {
       try summaries.listen(home: home, unread: { [weak self] agent in
         self?.note("summary \(agent.argument) not read: its label must appear once and start the last paragraph")
+      }, ended: { [weak self] session in
+        self?.endSession(session)
       }, play: { [weak self] agent, text, session in
         self?.readSummary(agent, text, session: session)
       })
@@ -330,6 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       connect(controls.read, #selector(toggleSummaries(_:)))
       connect(controls.manage, #selector(manageHook(_:)))
     }
+    connectVoicesPane(window)
     refreshSettings(window)
     return window
   }()
@@ -341,12 +349,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     settingsWindow.makeKeyAndOrderFront(nil)
   }
 
+  // A sample has its Stop button only here, and summaries wait for it.
+  func windowWillClose(_ notification: Notification) {
+    if notification.object is SettingsWindow, sampleVoice != nil { feedback.stop() }
+  }
+
   // A voice downloaded in System Settings shows up when the user comes back.
   func windowDidBecomeKey(_ notification: Notification) {
     if let window = notification.object as? SettingsWindow { refreshSettings(window) }
   }
 
-  private func refreshSettings(_ window: SettingsWindow) {
+  func refreshSettings(_ window: SettingsWindow) {
     window.select(ReadingSpeed.current(in: settingsDefaults))
     window.translation.state = translationPreference.isEnabled ? .on : .off
     window.enabled.state = summaries.appIsEnabled ? .on : .off
@@ -357,28 +370,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     window.agentsRow.isEnabled = summaries.isEnabled
     window.summariesUnavailable.isHidden = summaryAvailable
     window.sessionVoices.state = sessionVoices.isEnabled ? .on : .off
+    refreshVoicesPane(window)
+    let random = usesRandomVoices
     for (agent, controls) in window.agents {
       controls.read.state = summaries[agent] ? .on : .off
       controls.read.isEnabled = summaryAvailable
       rebuildVoices(controls.voice, for: agent)
       // The saved choice stays and works again once each session no longer has its own voice.
-      controls.voice.isEnabled = !sessionVoices.isEnabled
+      controls.voice.isEnabled = !random
     }
   }
 
+  /// Without a ready voice in the pool each agent is read with its own voice.
+  private var usesRandomVoices: Bool { sessionVoices.isEnabled && !readyVoices.isEmpty }
+
   private var usesCloudVoice: Bool {
-    voicePreference.cloudVoice != nil || translationPreference.isEnabled || !sessionVoices.isEnabled && SummaryAgent.allCases.contains {
+    voicePreference.cloudVoice != nil || translationPreference.isEnabled || poolUsesCloud || !usesRandomVoices && SummaryAgent.allCases.contains {
       OpenAIVoice(identifier: voicePreference.effectiveIdentifier(for: $0)) != nil
     }
   }
 
   private func showKeyAccess() {
     guard settingsBuilt else { return }
-    settingsWindow.show(keyAccess: usesCloudVoice ? keys.access : .unknown)
+    refreshSettings(settingsWindow)
   }
 
   /// The one click that may bring the Keychain dialog up. It sends nothing anywhere.
-  @objc private func allowKeyAccess() {
+  @objc func allowKeyAccess() {
     Task { _ = try? await keys.value(interactive: true) }
   }
 
@@ -466,6 +484,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
   private func playbackChanged() {
     if !speaker.isSpeaking { endSummary() }
+    if sampleVoice != nil, !feedback.isSpeaking {
+      sampleVoice = nil
+      refreshVoicesPane(settingsWindow)
+    }
     refreshReadingIcon()
     // Deferred: this is called from inside the player, also while it is being restarted.
     guard !nextSummaryScheduled else { return }
@@ -519,8 +541,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   func readSummary(_ agent: SummaryAgent, _ text: String, session: String = "") {
     guard summaries.isReading(agent) else { return }
     summaryCount += 1
+    // A session can be resumed under the same id.
+    endedSessions.remove(session)
     waitingSummaries.append((agent, summaryCount, text, session))
     playNextSummary()
+  }
+
+  func endSession(_ session: String) {
+    endedSessions.insert(session)
+    freeEndedSessions()
+  }
+
+  private func freeEndedSessions() {
+    for session in endedSessions where !waitingSummaries.contains(where: { $0.session == session }) {
+      sessionVoices.end(session)
+      endedSessions.remove(session)
+    }
+  }
+
+  /// A sample needs a quiet player.
+  var canPlaySample: Bool {
+    summaries.appIsEnabled && !speaker.isSpeaking && !selectionInFlight && !confirmation.isPending
   }
 
   /// Paused between two items: nothing sounds and the queue waits for Resume.
@@ -547,6 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       let next = waitingSummaries.removeFirst()
       note(Self.line(next.agent, next.number, "start"))
       startSummary(next.agent, next.number, next.text, session: next.session)
+      freeEndedSessions()
       // Set after the start, which first stops the player and reports that.
       if speaker.isSpeaking {
         readingSummary = next.agent
@@ -563,19 +605,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private func startSummary(_ agent: SummaryAgent, _ number: Int, _ text: String, session: String) {
     speaker.clearCompletion()
     let speed = ReadingSpeed.current(in: settingsDefaults)
-    let own = sessionVoices.isEnabled ? sessionVoices.voice(for: session, among: localVoices) : nil
+    // A cloud voice without its key stays with the session, and Lesya reads for it as after any cloud failure.
+    let own = sessionVoices.isEnabled ? sessionVoices.voice(for: session, among: readyVoices, keeping: pooledVoices) : nil
 #if CHYTANKA_HOLOS
     if let voice = HolosVoice(identifier: own ?? voicePreference.effectiveIdentifier(for: agent)) {
       readHolos(text, voice: voice) { _ in log.error("Agent summary playback failed") }
       return
     }
 #endif
-    if sessionVoices.isEnabled {
-      // Without a local voice the summary is skipped, never sent to a paid one.
-      if let own { speaker.speak(text, voiceIdentifier: own, speed: speed) }
-      return
-    }
-    switch voicePreference.summaryVoice(for: agent, localVoices: { Speaker.ukrainianVoices().map(\.identifier) }) {
+    let voice = own.map { id in OpenAIVoice(identifier: id).map { .cloud($0) } ?? .local(id) }
+      ?? voicePreference.summaryVoice(for: agent, localVoices: { Speaker.ukrainianVoices().map(\.identifier) })
+    switch voice {
     case .cloud(let cloud):
       speaker.read(SentenceSplitter.stream(text), voice: .cloud(cloud), speed: speed, summary: true,
                    recover: { [weak self] error in self?.readLocally(agent, number, text, after: error) ?? false }) { _ in
@@ -642,6 +682,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private func dropWaiting(_ reason: String, where matches: (SummaryAgent) -> Bool = { _ in true }) {
     for item in waitingSummaries where matches(item.agent) { note(Self.line(item.agent, item.number, "end " + reason)) }
     waitingSummaries.removeAll { matches($0.agent) }
+    freeEndedSessions()
   }
 
   /// Frees the queue when a voice never reports that it finished, for example after an audio
@@ -690,6 +731,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
   @objc private func toggleSessionVoices() {
     sessionVoices.isEnabled = settingsWindow.sessionVoices.state == .on
+    checkCloudPoolKey()
 #if CHYTANKA_HOLOS
     freeUnusedHolos()
 #endif
@@ -748,7 +790,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       let action = plan.connected ? String(localized: "Disconnect") : String(localized: "Connect")
       let preview = NSAlert()
       preview.messageText = "\(action) \(agent.name)?"
-      var details = [plan.file.path + (agent == .pi ? " → before_agent_start / agent_settled" : " → hooks.Stop")]
+      var details = [plan.file.path + (agent == .pi ? " → before_agent_start / agent_settled / session_shutdown" : " → hooks.Stop")]
       if agent == .pi {
         details.append(String(localized: "Pi loads this TypeScript extension in every session. It calls Chytanka’s local Python adapter."))
         details.append(Self.piInstructions)
@@ -763,6 +805,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       if let prompt = plan.promptCommand {
         details.append("hooks.UserPromptSubmit\n" + (plan.connected ? "− " : "+ ") + prompt)
       }
+      if let end = plan.endCommand {
+        details.append("hooks.SessionEnd\n" + (plan.connected ? "− " : "+ ") + end)
+      }
       if let backup = plan.backup {
         details.append(String(localized: "Backup before saving") + "\n" + backup.path)
       } else {
@@ -771,7 +816,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       if !plan.connected {
         details.append(String(localized: "At each prompt the agent receives the current speech settings. Only a separate paragraph starting with ♆ is read (up to 600 characters)."))
         if agent == .codex {
-          details.append(String(localized: "Review both commands in /hooks before enabling Codex CLI summaries."))
+          details.append(String(localized: "Review the commands in /hooks before enabling Codex CLI summaries."))
         } else if agent == .claude {
           details.append(Self.claudeInstructions)
         }
@@ -793,7 +838,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         instructions.append(String(localized: "Connected. Enable reading separately in Agent Summaries."))
         if agent == .claude { instructions.append(Self.claudeInstructions) }
         if agent == .codex {
-          instructions.append(String(localized: "Restart Codex CLI and review both commands in /hooks."))
+          instructions.append(String(localized: "Restart Codex CLI and review the commands in /hooks."))
         }
       } else if agent == .pi {
         instructions.append(String(localized: "Disconnected."))
@@ -913,8 +958,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
 #if CHYTANKA_HOLOS
   /// Frees the model once neither the shared voice nor any agent or session uses it.
-  private func freeUnusedHolos() {
-    let inUse = sessionVoices.isEnabled || ([nil] + SummaryAgent.allCases).contains {
+  func freeUnusedHolos() {
+    let inUse = sessionVoices.isEnabled && pooledVoices.contains { HolosVoice(identifier: $0) != nil } || ([nil] + SummaryAgent.allCases).contains {
       HolosVoice(identifier: voicePreference.effectiveIdentifier(for: $0)) != nil
     }
     if !inUse && !speaker.isSpeaking { holos.shutDown() }
@@ -926,7 +971,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                  speed: ReadingSpeed.current(in: settingsDefaults), onError: onError)
   }
 
-  private func showHolosError(_ error: Error) {
+  func showHolosError(_ error: Error) {
     Self.afterThisJob {
       NSApp.activate(ignoringOtherApps: true)
       let alert = NSAlert()
@@ -1117,7 +1162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     return alert.runModal() == .alertSecondButtonReturn
   }
 
-  @objc private func setOpenAIKey() {
+  @objc func setOpenAIKey() {
     defer { refreshSettings(settingsWindow) }
     NSApp.activate(ignoringOtherApps: true)
     let alert = NSAlert()
@@ -1143,13 +1188,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         confirmation.cancel()
         feedback.stop()
         voicePreference.clearCloudSelection()
+        dropCloudVoicesFromPool()
       }
     } catch {
       showOpenAIError(error)
     }
   }
 
-  private func showOpenAIError(_ error: Error) {
+  func showOpenAIError(_ error: Error) {
     if let report { report(error); return }
     Self.afterThisJob {
       NSApp.activate(ignoringOtherApps: true)

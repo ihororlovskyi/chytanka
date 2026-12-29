@@ -18,16 +18,23 @@ public struct SessionVoices {
 
   /// The voice this session already has, or a random one that no remembered session has. When
   /// every voice is taken, the one unheard for the longest time. Nil without any voice.
-  public func voice(for session: String, among available: [String]) -> String? {
+  /// `keeping` names voices that are not ready now but still belong to the sessions that have them.
+  public func voice(for session: String, among available: [String], keeping: [String] = []) -> String? {
     // Pairs of session and voice, the last heard at the end.
     var known = (defaults.array(forKey: voicesKey) as? [[String]] ?? []).filter { $0.count == 2 }
     let own = known.firstIndex { $0[0] == session }.map { known.remove(at: $0)[1] }
     let taken = known.map { $0[1] }
-    let voice = own.flatMap { available.contains($0) ? $0 : nil }
+    let voice = own.flatMap { available.contains($0) || keeping.contains($0) ? $0 : nil }
       ?? available.filter { !taken.contains($0) }.randomElement()
       ?? available.min { (taken.lastIndex(of: $0) ?? 0) < (taken.lastIndex(of: $1) ?? 0) }
     guard let voice else { return nil }
     defaults.set(Array((known + [[session, voice]]).suffix(Self.limit)), forKey: voicesKey)
     return voice
+  }
+
+  /// The session has ended, so its voice is free for another one.
+  public func end(_ session: String) {
+    let known = defaults.array(forKey: voicesKey) as? [[String]] ?? []
+    defaults.set(known.filter { $0.first != session }, forKey: voicesKey)
   }
 }

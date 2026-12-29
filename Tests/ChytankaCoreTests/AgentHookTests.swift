@@ -38,6 +38,8 @@ final class AgentHookTests: XCTestCase {
       XCTAssertEqual(remove.before, add.after)
       XCTAssertEqual(remove.promptCommand, add.promptCommand)
       XCTAssertEqual(add.promptCommand, try XCTUnwrap(add.after) + "-prompt")
+      XCTAssertEqual(add.endCommand, try XCTUnwrap(add.after) + "-end")
+      XCTAssertEqual(remove.endCommand, add.endCommand)
       XCTAssertEqual(remove.after, add.before)
       let connected = try Data(contentsOf: file)
       if agent == .claude {
@@ -59,7 +61,7 @@ final class AgentHookTests: XCTestCase {
   func testMissingAppDoesNotBlockAgentAndOldCommandsRemainRemovable() throws {
     for agent in [SummaryAgent.claude, .codex] {
       let add = try preview(agent)
-      for command in [try XCTUnwrap(add.after), try XCTUnwrap(add.promptCommand)] {
+      for command in [try XCTUnwrap(add.after), try XCTUnwrap(add.promptCommand), try XCTUnwrap(add.endCommand)] {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", command]
@@ -77,6 +79,7 @@ final class AgentHookTests: XCTestCase {
       let old = try preview(agent)
       XCTAssertEqual(old.before, original)
       XCTAssertEqual(old.promptCommand, original + "-prompt")
+      XCTAssertNil(old.endCommand, "connected before the session end was reported")
       try old.apply()
       XCTAssertFalse(try preview(agent).connected)
     }
