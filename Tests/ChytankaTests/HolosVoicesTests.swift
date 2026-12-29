@@ -1,12 +1,11 @@
-#if CHYTANKA_HOLOS
 import AppKit
 import ChytankaCore
 import SQLite3
 import XCTest
 @testable import chytanka
 
-/// Run with the folders of the private listening test:
-/// CHYTANKA_HOLOS_RUNTIME=… CHYTANKA_HOLOS_MODEL=… swift test -Xswiftc -DCHYTANKA_HOLOS
+/// The tests that speak need a real package, everything else runs without one:
+/// CHYTANKA_HOLOS_RUNTIME=… CHYTANKA_HOLOS_MODEL=… swift test
 final class HolosVoicesTests: XCTestCase {
   private func paths() throws -> HolosPaths {
     let environment = ProcessInfo.processInfo.environment
@@ -14,18 +13,39 @@ final class HolosVoicesTests: XCTestCase {
       else { throw XCTSkip("Requires the local HolosTTS folders") }
     let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().appendingPathComponent("scripts/holos-worker.py").path
-    var paths = HolosPaths(runtime: runtime, model: model, script: script)
-    // The build script stamps the same list into the bundle.
+    let paths = HolosPaths(runtime: runtime, model: model, script: script)
+    XCTAssertNil(paths.problem)
+    // The names read without Python are the ones that NumPy reads.
     let process = Process(), output = Pipe()
     process.executableURL = URL(fileURLWithPath: paths.python)
     process.arguments = ["-IBc", "import json, numpy, sys; print(json.dumps([str(n) for n in numpy.load(sys.argv[1])['names']]))",
                          model + "/voices.npz"]
     process.standardOutput = output
     try process.run()
-    paths.presets = try JSONDecoder().decode([String].self, from: output.fileHandleForReading.readDataToEndOfFile())
-    XCTAssertFalse(paths.presets.isEmpty)
+    let names = try JSONDecoder().decode([String].self, from: output.fileHandleForReading.readDataToEndOfFile())
+    XCTAssertFalse(names.isEmpty)
+    XCTAssertEqual(Set(paths.presetVoices.map(\.name)), Set(names))
     return paths
   }
+
+  /// A package of the right shape without a model. `python` is a shell script that stands for Python.
+  private func package(python: String = "exec /bin/sleep 30", presets: [String]? = ["Speaker_10", "Speaker_2"]) throws -> HolosPaths {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    let bin = folder.appendingPathComponent(".venv/bin")
+    for path in [bin, folder.appendingPathComponent("stanza"), folder.appendingPathComponent(".venv/lib")] {
+      try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+    }
+    let executable = bin.appendingPathComponent("python")
+    try Data("#!/bin/sh\n\(python)\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    for name in ["model.safetensors", "voices.npz"] { try Data().write(to: folder.appendingPathComponent(name)) }
+    try Data(#"{"format":"holos-mlx","format_version":1}"#.utf8).write(to: folder.appendingPathComponent("config.json"))
+    return HolosPaths(runtime: folder.path, model: folder.path, script: executable.path, fixedPresets: presets,
+                      library: "/none/library.sqlite")
+  }
+
+  private static let direct: @Sendable (HolosPaths) -> HolosWorker.Command = { ($0.python, []) }
 
   /// A Holosy library with the given profile names.
   private func library(_ names: [String]) throws -> String {
@@ -53,11 +73,10 @@ final class HolosVoicesTests: XCTestCase {
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let delegate = AppDelegate(settingsDefaults: defaults)
-    var gonePaths = HolosPaths(runtime: "/none", model: "/none", script: "/none", presets: ["Speaker_10", "Speaker_2"])
+    var paths = try package()
     // A name that two profiles share cannot be read, and a preset wins over a profile of its name.
-    gonePaths.library = try library(["Мій v2", "Мій v1", "Twice", "Twice", "Speaker_2"])
-    let gone = HolosWorker(paths: gonePaths)
-    delegate.holos = gone
+    paths.library = try library(["Мій v2", "Мій v1", "Twice", "Twice", "Speaker_2"])
+    delegate.holos = HolosWorker(paths: paths)
     let window = delegate.settingsWindow
     func checkVoices(_ popup: NSPopUpButton) throws {
       let start = try XCTUnwrap(popup.itemArray.firstIndex { $0.title.hasPrefix("Holosy") })
@@ -74,7 +93,14 @@ final class HolosVoicesTests: XCTestCase {
       try checkVoices(popup)
       XCTAssertEqual(popup.titleOfSelectedItem, "Use Default Voice")
     }
-    do { _ = try await gone.audio("Тест.", voice: HolosVoice(name: "Speaker_2")); XCTFail() }
+    // The package is gone, and the chosen voice is not replaced by another one.
+    VoicePreference(in: defaults).select(HolosVoice(name: "Speaker_2").identifier, for: nil) { _ in false }
+    paths = HolosPaths(runtime: "/none", model: "/none", script: "/none")
+    delegate.holos = HolosWorker(paths: paths)
+    delegate.refreshSettings(window)
+    XCTAssertEqual(window.voice.titleOfSelectedItem, "Selected voice unavailable")
+    XCTAssertFalse(window.voice.itemTitles.contains { $0.hasPrefix("Holos") })
+    do { _ = try await delegate.holos.audio("Тест.", voice: HolosVoice(name: "Speaker_2")); XCTFail() }
     catch { XCTAssertTrue(error.localizedDescription.contains("/none")) }
   }
 
@@ -82,7 +108,7 @@ final class HolosVoicesTests: XCTestCase {
   func testReadPauseResumeStopWithoutNetwork() async throws {
     _ = NSApplication.shared
     let paths = try paths()
-    XCTAssertNil(paths.missing)
+    XCTAssertNil(paths.problem)
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -157,28 +183,122 @@ final class HolosVoicesTests: XCTestCase {
     defer { defaults.removePersistentDomain(forName: suite) }
     let delegate = AppDelegate(settingsDefaults: defaults)
     let system = Speaker.ukrainianVoices().map(\.identifier)
-    delegate.holos = HolosWorker(paths: HolosPaths(runtime: "/none", model: "/none", script: "/none", presets: ["Speaker_2"]))
+    delegate.holos = HolosWorker(paths: HolosPaths(runtime: "/none", model: "/none", script: "/none", fixedPresets: ["Speaker_2"]))
     XCTAssertEqual(delegate.localVoices, system, "nothing that cannot be read")
-    let paths = try paths()
+    let paths = try package()
     delegate.holos = HolosWorker(paths: paths)
     XCTAssertEqual(delegate.localVoices, system + (paths.personalVoices + paths.presetVoices).map(\.identifier))
+    // They are listed, and only a checked one is picked at random.
+    XCTAssertEqual(delegate.pooledVoices, system)
+    delegate.setPooled(HolosVoice(name: "Speaker_2").identifier, included: true)
+    XCTAssertEqual(delegate.readyVoices, system + [HolosVoice(name: "Speaker_2").identifier])
+  }
+
+  @MainActor
+  func testVoicesTabExplainsAPackageThatIsNotReady() async throws {
+    _ = NSApplication.shared
+    let suite = UUID().uuidString
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let delegate = AppDelegate(settingsDefaults: defaults, keys: OpenAIKey(read: { _ in .missing }))
+    let window = delegate.settingsWindow
+    func group(_ paths: HolosPaths) throws -> VoiceGroup {
+      delegate.holos = HolosWorker(paths: paths)
+      delegate.refreshSettings(window)
+      return try XCTUnwrap(window.voicesPane.groups.last)
+    }
+    var shown = try group(HolosPaths(runtime: "/none", model: "/none", script: "/none"))
+    XCTAssertEqual([shown.title, shown.status], ["HolosTTS", "Not configured"])
+    XCTAssertTrue(shown.voices.isEmpty)
+    XCTAssertNotNil(window.voicesPane.setupButtons["HolosTTS"])
+    let old = try package()
+    try Data(#"{"format":"holos-mlx","format_version":2}"#.utf8).write(to: URL(fileURLWithPath: old.model + "/config.json"))
+    XCTAssertEqual(old.problem, .incompatible(old.model + "/config.json"))
+    shown = try group(old)
+    XCTAssertEqual(shown.status, "Not ready")
+    let shared = try package()
+    try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: shared.runtime + "/.venv/bin")
+    XCTAssertEqual(shared.problem, .unsafe(shared.runtime + "/.venv/bin"))
+    let broken = try package(presets: nil)
+    XCTAssertEqual(broken.problem, .incompatible(broken.model + "/voices.npz"))
+
+    // One checkbox for a long group.
+    shown = try group(try package(presets: (1...12).map { "Speaker_\($0)" }))
+    XCTAssertNil(shown.status)
+    let all = try XCTUnwrap(window.voicesPane.allButtons["HolosTTS"])
+    XCTAssertEqual(all.state, .off)
+    all.performClick(nil)
+    XCTAssertEqual(all.state, .on)
+    XCTAssertEqual(delegate.pooledVoices.filter { HolosVoice(identifier: $0) != nil }.count, 12)
+    try XCTUnwrap(window.voicesPane.controls[HolosVoice(name: "Speaker_3").identifier]).include.performClick(nil)
+    XCTAssertEqual(all.state, .mixed)
+    all.performClick(nil)
+    XCTAssertEqual(all.state, .on)
+    all.performClick(nil)
+    XCTAssertEqual(all.state, .off)
+  }
+
+  func testPresetNamesOfADamagedArchiveAreRefused() {
+    XCTAssertNil(HolosPresets.names(in: Data()))
+    XCTAssertNil(HolosPresets.names(in: Data([0x50, 0x4b, 3, 4] + [UInt8](repeating: 0xff, count: 60))))
+    let header = "{'descr': '<U2', 'fortran_order': False, 'shape': (2,), }\n"
+    func archive(_ header: String, _ text: [UInt8]) -> Data {
+      let array = [0x93] + Array("NUMPY".utf8) + [1, 0, UInt8(header.utf8.count), 0] + Array(header.utf8) + text
+      func number(_ value: Int, _ size: Int) -> [UInt8] { (0..<size).map { UInt8(value >> ($0 * 8) & 0xff) } }
+      let start: [UInt8] = [0x50, 0x4b, 3, 4] + number(45, 2) + number(0, 2) + number(0, 2) + number(0, 8)
+      return Data(start + number(0xffff_ffff, 4) + number(0xffff_ffff, 4) + number(9, 2) + number(20, 2) + Array("names.npy".utf8)
+        + number(1, 2) + number(16, 2) + number(array.count, 8) + number(array.count, 8) + array)
+    }
+    let text: [UInt8] = [0x47, 4, 0, 0, 0x31, 0, 0, 0, 0x42, 0, 0, 0, 0, 0, 0, 0]
+    XCTAssertEqual(HolosPresets.names(in: archive(header, text)), ["ч1", "B"])
+    XCTAssertNil(HolosPresets.names(in: archive(header, Array(text.dropLast()))))
+    XCTAssertNil(HolosPresets.names(in: archive(header, text).dropLast(3)))
+  }
+
+  func testQuietProcessEndsAndStartsAgain() async throws {
+    // Answers every line with 45 bytes, the smallest accepted sound.
+    let answer = #"while read -r line; do printf '\000\000\000\055%045d' 0; done"#
+    let worker = HolosWorker(paths: try package(python: answer), idle: 0.3, command: Self.direct)
+    for _ in 0..<2 {
+      let sound = try await worker.audio("Тест.", voice: HolosVoice(name: "Speaker_2"))
+      XCTAssertEqual(sound.count, 45)
+      XCTAssertTrue(worker.isRunning)
+      try await Task.sleep(for: .milliseconds(800))
+      XCTAssertFalse(worker.isRunning)
+    }
+  }
+
+  /// The sandbox itself, with the system Python in place of the package.
+  func testProcessHasNoAccessibilityNetworkOrHomeFolder() async throws {
+    var paths = try paths()
+    let script = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".py")
+    defer { try? FileManager.default.removeItem(at: script) }
+    try Data("""
+      import ctypes, os, socket, subprocess
+      def denied(action):
+        try: action()
+        except OSError: return True
+        return False
+      services = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+      services.AXIsProcessTrusted.restype = ctypes.c_bool
+      home = os.environ["HOME"]
+      print(services.AXIsProcessTrusted(), denied(lambda: socket.create_connection(("127.0.0.1", 9), 1)),
+            denied(lambda: open(home + "/.zshrc").read()) or not os.path.exists(home + "/.zshrc"),
+            denied(lambda: open(home + "/chytanka-sandbox-test", "w")), denied(lambda: subprocess.run(["/bin/echo"])))
+      """.utf8).write(to: script)
+    paths = HolosPaths(runtime: paths.runtime, model: paths.model, script: script.path)
+    let command = HolosWorker.sandboxed(paths), process = Process(), output = Pipe()
+    process.executableURL = URL(fileURLWithPath: command.executable)
+    process.arguments = command.arguments
+    process.standardOutput = output
+    try process.run()
+    let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    XCTAssertEqual(result.trimmingCharacters(in: .whitespacesAndNewlines), "False True True True True")
   }
 
   func testHungProcessIsEndedSoTheNextReadingCanStart() async throws {
-    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let bin = folder.appendingPathComponent(".venv/bin")
-    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-    try FileManager.default.createDirectory(at: folder.appendingPathComponent("stanza"), withIntermediateDirectories: true)
     // Stands for Python: it takes the request and never answers.
-    let python = bin.appendingPathComponent("python")
-    try Data("#!/bin/sh\nexec /bin/sleep 30\n".utf8).write(to: python)
-    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: python.path)
-    for name in ["config.json", "model.safetensors", "voices.npz"] {
-      try Data().write(to: folder.appendingPathComponent(name))
-    }
-    let worker = HolosWorker(paths: HolosPaths(runtime: folder.path, model: folder.path, script: python.path,
-                                               presets: ["Speaker_2"]), timeout: 0.3)
+    let worker = HolosWorker(paths: try package(), timeout: 0.3, command: Self.direct)
     for _ in 0..<2 {
       let started = ContinuousClock.now
       do { _ = try await worker.audio("Тест.", voice: HolosVoice(name: "Speaker_2")); XCTFail() } catch {}
@@ -189,7 +309,7 @@ final class HolosVoicesTests: XCTestCase {
   func testPersonalProfilesNeedTheHolosyLibrary() async throws {
     var paths = try paths()
     paths.library = "/none/library.sqlite"
-    XCTAssertNil(paths.missing(for: paths.presetVoices[0]))
+    XCTAssertNil(paths.problem(for: paths.presetVoices[0]))
     let profile = HolosVoice(name: "Мій v1")
     do { _ = try await HolosWorker(paths: paths).audio("Тест.", voice: profile); XCTFail() }
     catch { XCTAssertTrue(error.localizedDescription.contains("/none/library.sqlite")) }
@@ -213,4 +333,3 @@ final class HolosVoicesTests: XCTestCase {
     worker.shutDown()
   }
 }
-#endif

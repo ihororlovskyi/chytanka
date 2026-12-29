@@ -3,14 +3,17 @@ import ChytankaCore
 
 /// The random pool, its Voices tab and the samples.
 extension AppDelegate {
+  private static let holosTitle = "HolosTTS"
   private static let sample = "Читанка. Перевірки пройшли, збірка готова."
 
   private var voicePool: VoicePool { VoicePool(in: settingsDefaults) }
 
-  /// Every voice of the pool, also one that cannot be used now.
+  /// The voices of an untouched pool. HolosTTS voices join by choice, like those of the cloud.
+  private var firstVoices: [String] { Speaker.ukrainianVoices().map(\.identifier) }
+
+  /// Every voice of the pool, also one whose key cannot be used now.
   var pooledVoices: [String] {
-    let local = localVoices
-    return voicePool.voices(among: local + OpenAIVoice.allCases.map(\.identifier), local: local)
+    voicePool.voices(among: localVoices + OpenAIVoice.allCases.map(\.identifier), local: firstVoices)
   }
 
   /// The voices a new session may get. A cloud voice needs its key in memory: a summary never asks for it.
@@ -26,9 +29,11 @@ extension AppDelegate {
       // Quietly, only to tell whether the key is there.
       Task { _ = try? await self.keys.value(interactive: false) }
     }
-    window.voicesPane.onInclude = { [weak self] in self?.setPooled($0, included: $1) }
+    window.voicesPane.onInclude = { [weak self] voices, included in
+      for voice in voices where self?.setPooled(voice, included: included) != true { return }
+    }
     window.voicesPane.onPlay = { [weak self] in self?.toggleSample($0) }
-    window.voicesPane.onSetup = { [weak self] _ in self?.setOpenAIKey() }
+    window.voicesPane.onSetup = { [weak self] in $0 == Self.holosTitle ? Self.showHolosFolder() : self?.setOpenAIKey() }
   }
 
   func refreshVoicesPane(_ window: SettingsWindow) {
@@ -47,12 +52,15 @@ extension AppDelegate {
       note: String(localized: "A sample sends one fixed sentence to OpenAI and uses API credits."),
       setup: String(localized: "Set or Remove OpenAI API Key…"),
       voices: OpenAIVoice.allCases.map { row($0.identifier, $0.name, ready: configured) }))
-#if CHYTANKA_HOLOS
-    if let paths = holos.paths, paths.missing == nil {
-      groups.append(VoiceGroup(title: "HolosTTS",
-                               voices: (paths.personalVoices + paths.presetVoices).map { row($0.identifier, $0.name) }))
+    var holosGroup = VoiceGroup(title: Self.holosTitle, voices: holos.paths.voices.map { row($0.identifier, $0.name) })
+    if let problem = holos.paths.problem {
+      let isInstalled = holos.paths.isInstalled
+      holosGroup.status = isInstalled ? String(localized: "Not ready") : String(localized: "Not configured")
+      holosGroup.note = isInstalled ? HolosWorker.Failure.unavailable(problem).localizedDescription
+        : String(localized: "Optional voices that work without the internet. Put a compatible package into the Chytanka folder: holos with the model and holos-runtime with its Python.")
+      holosGroup.setup = String(localized: "Show Folder")
     }
-#endif
+    groups.append(holosGroup)
     let hint = !sessionVoices.isEnabled
       ? String(localized: "Checked voices take part in Random Voice for Each Session, which is off. Turn it on in General → Agents & Voices.")
       : readyVoices.isEmpty
@@ -61,17 +69,25 @@ extension AppDelegate {
     window.voicesPane.show(groups, hint: hint)
   }
 
-  func setPooled(_ identifier: String, included: Bool) {
+  /// False when the user declined to send summaries to the cloud.
+  @discardableResult
+  func setPooled(_ identifier: String, included: Bool) -> Bool {
     defer { refreshSettings(settingsWindow) }
     if included, OpenAIVoice(identifier: identifier) != nil,
        !pooledVoices.contains(where: { OpenAIVoice(identifier: $0) != nil }) {
-      guard confirmCloudPool() else { return }
+      guard confirmCloudPool() else { return false }
     }
-    voicePool.set(identifier, included: included, local: localVoices)
-#if CHYTANKA_HOLOS
+    voicePool.set(identifier, included: included, local: firstVoices)
     freeUnusedHolos()
-#endif
     if poolUsesCloud, keys.access == .unknown { Task { _ = try? await keys.value(interactive: false) } }
+    return true
+  }
+
+  /// Opens the nearest folder that exists. Chytanka creates and downloads nothing there.
+  private static func showHolosFolder() {
+    let folder = URL(fileURLWithPath: HolosPaths.folder)
+    let exists = FileManager.default.fileExists(atPath: folder.path)
+    NSWorkspace.shared.open(exists ? folder : folder.deletingLastPathComponent())
   }
 
   /// The key is gone, and its voices with it.
@@ -109,7 +125,6 @@ extension AppDelegate {
       feedback.read(SentenceSplitter.stream(Self.sample), voice: .cloud(cloud), speed: speed,
                     onError: failed { [weak self] in self?.showOpenAIError($0) })
     } else {
-#if CHYTANKA_HOLOS
       if let voice = HolosVoice(identifier: identifier) {
         let worker = holos
         feedback.read(SentenceSplitter.stream(Self.sample), voice: .generated { try await worker.audio($0, voice: voice) },
@@ -117,7 +132,6 @@ extension AppDelegate {
         sampleVoice = identifier
         return
       }
-#endif
       feedback.speak(Self.sample, voiceIdentifier: identifier, speed: speed)
     }
     // Set after the start, which first stops the player and reports that.

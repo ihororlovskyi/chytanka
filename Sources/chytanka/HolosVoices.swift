@@ -1,11 +1,8 @@
-#if CHYTANKA_HOLOS
 import Foundation
 import SQLite3
 
 /// A voice kept on this Mac: a HolosTTS preset or a personal Holosy profile, known only by its name.
-/// A public build does not define CHYTANKA_HOLOS, so it has neither these options nor this code.
-/// Models, presets and profiles stay where they are. No name is written in the code, because it is
-/// public. The few texts are not in Localizable.strings for the same reason.
+/// Models, presets and profiles stay where they are, and no name is written in the code.
 struct HolosVoice: Hashable, Sendable {
   private static let prefix = "chytanka.holos."
   let name: String
@@ -20,35 +17,63 @@ struct HolosVoice: Hashable, Sendable {
   }
 }
 
+/// An optional HolosTTS package that the user has put on this Mac. Chytanka only reads it.
 struct HolosPaths: Sendable, Equatable {
+  enum Problem: Equatable {
+    case missing(String), incompatible(String), unsafe(String)
+  }
+
   /// Folder with `.venv` and `stanza`.
   let runtime: String
   /// Folder with `config.json`, `model.safetensors` and `voices.npz`.
   let model: String
   let script: String
-  /// Names in `voices.npz`, stamped into the bundle by the build script.
-  var presets: [String] = []
+  /// Preset names for tests. Otherwise they come from `voices.npz`.
+  var fixedPresets: [String]?
   /// The Holosy library with the personal profiles. Only read, never copied.
   var library = NSHomeDirectory() + "/Library/Application Support/Holosy/library.sqlite"
 
-  static let bundled: HolosPaths? = {
-    func path(_ key: String) -> String? { Bundle.main.object(forInfoDictionaryKey: key) as? String }
-    guard let runtime = path("HolosRuntime"), let model = path("HolosModel"),
-          let script = Bundle.main.url(forResource: "holos-worker", withExtension: "py")?.path
-    else { return nil }
-    let presets = Bundle.main.object(forInfoDictionaryKey: "HolosPresets") as? [String] ?? []
-    return HolosPaths(runtime: runtime, model: model, script: script, presets: presets)
-  }()
+  static let folder = NSHomeDirectory() + "/Library/Application Support/Chytanka"
+  static let standard = HolosPaths(
+    runtime: folder + "/holos-runtime", model: folder + "/holos",
+    script: Bundle.main.url(forResource: "holos-worker", withExtension: "py")?.path ?? "holos-worker.py")
 
   var python: String { runtime + "/.venv/bin/python" }
 
-  /// The first file that is not there, or nil when everything is in place.
-  var missing: String? {
-    [python, runtime + "/stanza", model + "/config.json", model + "/model.safetensors",
-     model + "/voices.npz", script].first { !FileManager.default.fileExists(atPath: $0) }
+  /// Whether the user has tried to add the package at all.
+  var isInstalled: Bool {
+    [runtime, model].contains { FileManager.default.fileExists(atPath: $0) }
   }
 
-  var presetVoices: [HolosVoice] { Self.sorted(presets) }
+  /// What keeps the package from being used, or nil when it is ready. Runs nothing from it.
+  var problem: Problem? {
+    let config = model + "/config.json", voices = model + "/voices.npz"
+    for path in [python, runtime + "/stanza", config, model + "/model.safetensors", voices, script]
+    where !FileManager.default.fileExists(atPath: path) { return .missing(path) }
+    // The package is code that this app starts, so nobody else may be able to change it.
+    let code = [runtime, runtime + "/.venv", runtime + "/.venv/bin", runtime + "/.venv/lib", python, model]
+    for path in code where !Self.isOwn(path) { return .unsafe(path) }
+    guard let data = FileManager.default.contents(atPath: config),
+          let format = try? JSONDecoder().decode(Format.self, from: data),
+          format.format == "holos-mlx", format.format_version == 1 else { return .incompatible(config) }
+    return presets == nil ? .incompatible(voices) : nil
+  }
+
+  private struct Format: Decodable {
+    let format: String
+    let format_version: Int
+  }
+
+  private static func isOwn(_ path: String) -> Bool {
+    var info = stat()
+    return stat(path, &info) == 0 && [getuid(), 0].contains(info.st_uid) && info.st_mode & 0o022 == 0
+  }
+
+  private var presets: [String]? {
+    fixedPresets ?? FileManager.default.contents(atPath: model + "/voices.npz").flatMap(HolosPresets.names)
+  }
+
+  var presetVoices: [HolosVoice] { Self.sorted(presets ?? []) }
 
   /// Read on every call, so a profile added or deleted in Holosy shows up at once.
   var personalVoices: [HolosVoice] {
@@ -62,50 +87,117 @@ struct HolosPaths: Sendable, Equatable {
     while sqlite3_step(query) == SQLITE_ROW {
       if let name = sqlite3_column_text(query, 0) { names.append(String(cString: name)) }
     }
+    let presets = Set(presets ?? [])
     return Self.sorted(names.filter { !presets.contains($0) })
   }
+
+  /// Every voice that can be read now, personal profiles first.
+  var voices: [HolosVoice] { problem == nil ? personalVoices + presetVoices : [] }
 
   private static func sorted(_ names: [String]) -> [HolosVoice] {
     names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map(HolosVoice.init(name:))
   }
 
-  func missing(for voice: HolosVoice) -> String? {
-    if let missing { return missing }
-    if presets.contains(voice.name) || personalVoices.contains(voice) { return nil }
-    return FileManager.default.fileExists(atPath: library) ? voice.name : library
+  func problem(for voice: HolosVoice) -> Problem? {
+    if let problem { return problem }
+    if presetVoices.contains(voice) || personalVoices.contains(voice) { return nil }
+    return .missing(FileManager.default.fileExists(atPath: library) ? voice.name : library)
   }
 }
 
-/// One local Python process without network access. It cannot write to the model or the runtime.
+/// The preset names in `voices.npz`, an uncompressed ZIP of NumPy arrays, read without starting Python.
+enum HolosPresets {
+  static func names(in archive: Data) -> [String]? {
+    let bytes = [UInt8](archive)
+    func number(_ at: Int, _ size: Int) -> Int? {
+      guard at >= 0, at + size <= bytes.count else { return nil }
+      let value = bytes[at..<at + size].reversed().reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+      return Int(exactly: value)
+    }
+    var at = 0
+    while number(at, 4) == 0x0403_4b50 {
+      guard let method = number(at + 8, 2), var size = number(at + 18, 4),
+            let name = number(at + 26, 2), let extra = number(at + 28, 2) else { return nil }
+      let start = at + 30 + name + extra
+      guard start <= bytes.count else { return nil }
+      // NumPy always writes the 64-bit form: the real sizes are in the extra field.
+      if size == 0xffff_ffff {
+        guard number(at + 30 + name, 2) == 1, let long = number(at + 30 + name + 12, 8) else { return nil }
+        size = long
+      }
+      guard method == 0, size <= bytes.count - start else { return nil }
+      if bytes[(at + 30)..<(at + 30 + name)].elementsEqual("names.npy".utf8) { return array(bytes[start..<start + size]) }
+      at = start + size
+    }
+    return nil
+  }
+
+  /// A one-dimensional array of fixed-width UTF-32 strings.
+  private static func array(_ slice: ArraySlice<UInt8>) -> [String]? {
+    let bytes = Array(slice)
+    guard bytes.count > 10, bytes.starts(with: [0x93] + Array("NUMPY".utf8)), bytes[6] == 1 else { return nil }
+    let body = 10 + Int(bytes[8]) + Int(bytes[9]) << 8
+    guard body <= bytes.count,
+          let match = String(decoding: bytes[10..<body], as: UTF8.self)
+            .firstMatch(of: #/'descr': '<U(\d{1,4})'.*'shape': \((\d{1,5}),\)/#),
+          let width = Int(match.1), let count = Int(match.2), width > 0, count > 0,
+          bytes.count - body == width * count * 4 else { return nil }
+    return (0..<count).map { index in
+      var text = String.UnicodeScalarView()
+      for character in 0..<width {
+        let at = body + (index * width + character) * 4
+        let value = UInt32(bytes[at]) | UInt32(bytes[at + 1]) << 8 | UInt32(bytes[at + 2]) << 16 | UInt32(bytes[at + 3]) << 24
+        if value != 0, let scalar = Unicode.Scalar(value) { text.append(scalar) }
+      }
+      return String(text)
+    }
+  }
+}
+
+/// One local Python process. It is started for a chosen voice only and ends after a quiet while,
+/// because the model holds more than 1 GB.
 final class HolosWorker: @unchecked Sendable {
   enum Failure: LocalizedError {
-    case unavailable(String), stopped
+    case unavailable(HolosPaths.Problem), stopped
 
     var errorDescription: String? {
       switch self {
-      case .unavailable(let path):
-        return "На цьому Mac для HolosTTS бракує: \(path). Інший голос не використано."
+      case .unavailable(.missing(let path)):
+        return String(format: String(localized: "HolosTTS on this Mac lacks: %@. No other voice was used."), path)
+      case .unavailable(.incompatible(let path)):
+        return String(format: String(localized: "This version of HolosTTS does not fit Chytanka: %@. No other voice was used."), path)
+      case .unavailable(.unsafe(let path)):
+        return String(format: String(localized: "Other users of this Mac can change HolosTTS, so Chytanka does not start it: %@."), path)
       case .stopped:
-        return "Локальний процес HolosTTS зупинився. Інший голос не використано."
+        return String(localized: "The local HolosTTS process stopped. No other voice was used.")
       }
     }
   }
 
-  let paths: HolosPaths?
+  typealias Command = (executable: String, arguments: [String])
+
+  let paths: HolosPaths
   // All process state is used only on this queue.
   private let queue = DispatchQueue(label: "chytanka.holos", qos: .userInitiated)
   private var process: Process?
   private var input: FileHandle?
   private var output: FileHandle?
+  private var idleEnd: DispatchWorkItem?
 
   private let timeout: TimeInterval
+  private let idle: TimeInterval
+  private let command: @Sendable (HolosPaths) -> Command
 
-  init(paths: HolosPaths? = .bundled, timeout: TimeInterval = 120) {
+  init(paths: HolosPaths = .standard, timeout: TimeInterval = 120, idle: TimeInterval = 300,
+       command: @escaping @Sendable (HolosPaths) -> Command = HolosWorker.sandboxed) {
     self.paths = paths
     self.timeout = timeout
+    self.idle = idle
+    self.command = command
   }
 
-  func missing(for voice: HolosVoice) -> String? { paths.map { $0.missing(for: voice) } ?? "HolosModel" }
+  /// Whether the process runs now.
+  var isRunning: Bool { queue.sync { process?.isRunning == true } }
 
   func audio(_ text: String, voice: HolosVoice) async throws -> Data {
     try Task.checkCancellation()
@@ -120,6 +212,8 @@ final class HolosWorker: @unchecked Sendable {
   func shutDown() { queue.async { self.close() } }
 
   private func close() {
+    idleEnd?.cancel()
+    idleEnd = nil
     try? input?.close()
     if process?.isRunning == true { process?.terminate() }
     process = nil
@@ -128,8 +222,9 @@ final class HolosWorker: @unchecked Sendable {
   }
 
   private func generate(_ text: String, voice: HolosVoice) throws -> Data {
+    idleEnd?.cancel()
     do {
-      if let missing = missing(for: voice) { throw Failure.unavailable(missing) }
+      if let problem = paths.problem(for: voice) { throw Failure.unavailable(problem) }
       let output = try start()
       // A hung process would block this queue for every later reading.
       let deadline = DispatchWorkItem { [process] in process?.terminate() }
@@ -139,7 +234,11 @@ final class HolosWorker: @unchecked Sendable {
       try input?.write(contentsOf: request + Data("\n".utf8))
       let size = try read(4, from: output).reduce(0) { $0 * 256 + Int($1) }
       guard (45...64_000_000).contains(size) else { throw Failure.stopped }
-      return try read(size, from: output)
+      let data = try read(size, from: output)
+      let end = DispatchWorkItem { [weak self] in self?.close() }
+      idleEnd = end
+      queue.asyncAfter(deadline: .now() + idle, execute: end)
+      return data
     } catch {
       close()
       throw error is Failure ? error : Failure.stopped
@@ -151,23 +250,61 @@ final class HolosWorker: @unchecked Sendable {
     return data
   }
 
+  private static func real(_ path: String) -> String {
+    // Unlike resolvingSymlinksInPath, realpath keeps /private, which the sandbox compares with.
+    guard let resolved = realpath(path, nil) else { return path }
+    defer { free(resolved) }
+    return String(cString: resolved)
+  }
+
+  /// The only folder besides the shader cache where the process may write.
+  private static let scratch = real(NSTemporaryDirectory()) + "/chytanka-holos"
+
+  private static let shaderCache: String = {
+    var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+    confstr(_CS_DARWIN_USER_CACHE_DIR, &buffer, buffer.count)
+    return real(String(cString: buffer)) + "/com.apple.metal"
+  }()
+
+  /// macOS lets a child process use the permissions of its parent. Without the system services of the
+  /// session it has no Accessibility: it cannot read other apps or press keys. It also has no network,
+  /// starts no other program and sees nothing of the home folder but its own files.
+  @Sendable static func sandboxed(_ paths: HolosPaths) -> Command {
+    let values = [
+      "PYTHON": paths.python, "PYTHON_REAL": real(paths.python), "SCRIPT": real(paths.script),
+      "RUNTIME": real(paths.runtime), "MODEL": real(paths.model), "LIBRARY": real(paths.library),
+      "LIBRARY_WAL": real(paths.library) + "-wal", "LIBRARY_SHM": real(paths.library) + "-shm",
+      "HOME": real(NSHomeDirectory()), "SCRATCH": scratch, "CACHE": shaderCache,
+    ]
+    let profile = """
+      (version 1)(allow default)(deny network*)
+      (deny mach-lookup)
+      (allow mach-lookup (xpc-service-name "com.apple.MTLCompilerService")
+        (global-name "com.apple.bsd.dirhelper") (global-name "com.apple.system.opendirectoryd.membership")
+        (global-name "com.apple.system.opendirectoryd.libinfo"))
+      (deny process-fork)(deny process-exec*)
+      (allow process-exec* (literal (param "PYTHON")) (literal (param "PYTHON_REAL")))
+      (deny file-write*)
+      (allow file-write* (literal "/dev/null") (subpath (param "SCRATCH")) (subpath (param "CACHE")))
+      (deny file-read-data (subpath (param "HOME")))
+      (allow file-read-data (subpath (param "RUNTIME")) (subpath (param "MODEL")) (literal (param "SCRIPT"))
+        (literal (param "LIBRARY")) (literal (param "LIBRARY_WAL")) (literal (param "LIBRARY_SHM")))
+      """
+    return ("/usr/bin/sandbox-exec", values.sorted { $0.key < $1.key }.flatMap { ["-D", $0.key + "=" + $0.value] }
+      + ["-p", profile, paths.python, "-IB", "-Wignore", paths.script, paths.runtime, paths.model, paths.library])
+  }
+
   private func start() throws -> FileHandle {
     if let output, process?.isRunning == true { return output }
     close()
-    guard let paths else { throw Failure.unavailable("HolosModel") }
-    let process = Process(), input = Pipe(), output = Pipe()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-    process.arguments = [
-      "-D", "RUNTIME=" + URL(fileURLWithPath: paths.runtime).resolvingSymlinksInPath().path,
-      "-D", "MODEL=" + URL(fileURLWithPath: paths.model).resolvingSymlinksInPath().path,
-      "-p", """
-      (version 1)(allow default)(deny network*)
-      (deny file-write* (subpath (param "RUNTIME")) (subpath (param "MODEL")))
-      """,
-      paths.python, "-IB", "-Wignore", paths.script, paths.runtime, paths.model, paths.library,
-    ]
+    try FileManager.default.createDirectory(atPath: Self.scratch, withIntermediateDirectories: true,
+                                            attributes: [.posixPermissions: 0o700])
+    let process = Process(), input = Pipe(), output = Pipe(), command = command(paths)
+    process.executableURL = URL(fileURLWithPath: command.executable)
+    process.arguments = command.arguments
+    process.currentDirectoryURL = URL(fileURLWithPath: "/")
     // Only what Python needs: no API keys from the environment.
-    process.environment = ["HOME": NSHomeDirectory(), "TMPDIR": NSTemporaryDirectory(), "PATH": "/usr/bin:/bin"]
+    process.environment = ["HOME": NSHomeDirectory(), "TMPDIR": Self.scratch, "PATH": "/usr/bin:/bin"]
     process.standardInput = input
     process.standardOutput = output
     process.standardError = FileHandle.nullDevice
@@ -180,4 +317,3 @@ final class HolosWorker: @unchecked Sendable {
     return output.fileHandleForReading
   }
 }
-#endif

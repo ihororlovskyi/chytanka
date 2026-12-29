@@ -27,9 +27,7 @@ final class VoiceMenuTests: XCTestCase {
     delegate.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
     XCTAssertEqual(popups[3].titleOfSelectedItem, "Selected voice unavailable")
     XCTAssertEqual(popups[2].titleOfSelectedItem, "Use Default Voice")
-#if !CHYTANKA_HOLOS
     XCTAssertFalse(popups.contains { $0.itemTitles.contains { $0.contains("Speaker_") || $0.contains("Holos") } })
-#endif
   }
 
   @MainActor
