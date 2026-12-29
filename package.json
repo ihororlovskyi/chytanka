@@ -1,6 +1,6 @@
 {
   "name": "chytanka",
-  "version": "0.0.11",
+  "version": "0.0.12",
   "description": "macOS menu bar app that reads the selected text aloud in Ukrainian",
   "license": "MIT",
   "repository": {

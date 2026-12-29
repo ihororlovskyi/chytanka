@@ -172,7 +172,7 @@ final class Updater: NSObject {
   // Activates the running terminal; it never carries the command.
   @objc private func openTerminal() { bringTerminalForward() }
 
-  private(set) lazy var checkButton = button("Check for Updates", #selector(check))
+  private(set) lazy var checkButton = button("Check Again", #selector(check))
   private(set) lazy var releaseButton = button("View Release on GitHub", #selector(viewRelease))
   private(set) lazy var runButton = button("Run in Terminal", #selector(runInTerminal))
   private(set) lazy var copyRow = NSStackView(views: [button("Copy Command", #selector(copyCommand)),

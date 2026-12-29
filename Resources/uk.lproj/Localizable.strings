@@ -31,7 +31,6 @@
 "Released %@" = "Випущено %@";
 "Release Notes" = "Нотатки релізу";
 "Report an Issue" = "Повідомити про помилку";
-"MIT License" = "Ліцензія MIT";
 
 "Chytanka was not allowed to read the OpenAI key in Keychain. Choose Allow Access in Settings." = "Читанці не дозволено прочитати ключ OpenAI у В’язці ключів. Натисніть «Дозволити доступ…» в налаштуваннях.";
 "Allow Access…" = "Дозволити доступ…";
@@ -124,6 +123,7 @@
 "Read Summaries" = "Озвучувати висновки";
 "Back" = "Назад";
 "Check for Updates" = "Перевірити оновлення";
+"Check Again" = "Перевірити ще раз";
 "Run in Terminal" = "Відкрити в терміналі";
 "Copy Command" = "Скопіювати команду";
 "Open Terminal" = "Відкрити термінал";

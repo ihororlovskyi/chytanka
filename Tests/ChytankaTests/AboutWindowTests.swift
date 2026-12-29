@@ -33,8 +33,8 @@ final class AboutWindowTests: XCTestCase {
     ], icon: NSImage(size: NSSize(width: 96, height: 96)), open: { opened.append($0.absoluteString) })
     window.showUpdates = { checks += 1 }
     XCTAssertEqual(window.title, "About Chytanka")
-    var rows = ["Chytanka", "Version 0.0.11-rc1 (a1b2c3d)", "Released 24 Dec 2026",
-                "Release Notes", "·", "GitHub", "·", "Report an Issue", "MIT License", "© 2026 Ihor Orlovskyi"]
+    var rows = ["Chytanka", "Version v0.0.11-rc1 (a1b2c3d)", "Released 24 Dec 2026",
+                "Release Notes", "·", "GitHub", "·", "Report an Issue", "© 2026 Ihor Orlovskyi"]
     XCTAssertEqual(labels(try XCTUnwrap(window.contentView)), rows)
     window.offer("v0.0.12")
     rows.insert("Update available v0.0.12", at: 3)

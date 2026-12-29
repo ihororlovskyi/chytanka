@@ -54,7 +54,7 @@ final class UpdaterTests: XCTestCase {
       XCTAssertEqual(updater.state, expected, tag)
       XCTAssertTrue(opened.isEmpty)
       XCTAssertEqual(updater.item.title, "Check for Updates…")
-      XCTAssertEqual(updater.checkButton.title, "Check for Updates")
+      XCTAssertEqual(updater.checkButton.title, "Check Again")
       XCTAssertTrue(updater.checkButton.isEnabled)
       if case .available = expected {
         XCTAssertTrue(updater.releaseButton.isEnabled)
@@ -136,7 +136,7 @@ final class UpdaterTests: XCTestCase {
       XCTAssertFalse(updater.checkButton.isEnabled)
       try await settle(updater)
       let buttons = try XCTUnwrap(updater.runButton.superview as? NSStackView).arrangedSubviews.compactMap { $0 as? NSButton }
-      XCTAssertEqual(buttons.map(\.title), ["View Release on GitHub", "Check for Updates", "Run in Terminal"])
+      XCTAssertEqual(buttons.map(\.title), ["View Release on GitHub", "Check Again", "Run in Terminal"])
       XCTAssertTrue(buttons.allSatisfy { !$0.isHidden && $0.keyEquivalent.isEmpty && $0.bezelColor == nil })
       XCTAssertEqual(updater.command.stringValue, method.command ?? "")
       XCTAssertEqual(updater.command.isHidden, method == .unknown)

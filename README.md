@@ -298,9 +298,10 @@ Pronunciations come from the
 ## Versioning
 
 Increment only the patch number for each release. Keep `CFBundleShortVersionString`
-numeric (`0.0.N`). About and new Git tags use a single lowercase `v` (`v0.0.N`).
-Leave existing tags unchanged. The installer expects `Chytanka-v0.0.N.zip` for a
-`v0.0.N` tag.
+numeric (`0.0.N`). The app shows the version with a lowercase `v` (`v0.0.N`).
+Leave existing tags unchanged. From v0.0.12 the installer finds a release by a tag with or without
+the `v`. Tag v0.0.12 itself with the `v`: copies from v0.0.7 to v0.0.11 look only for such a tag. The archive
+is always `Chytanka-v0.0.N.zip`.
 
 Run `./scripts/build-app.sh --archive` to package a signed local ZIP.
 `./scripts/build-app.sh --rc 1` builds release candidate 1 of a clean commit into
