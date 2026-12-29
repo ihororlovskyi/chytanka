@@ -92,12 +92,12 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     center()
   }
 
-  /// One quiet line under Voice while OpenAI voices cannot be used.
-  func show(keyAccess: OpenAIKey.Access) {
+  /// One quiet line under Voice while the voices of a cloud provider cannot be used.
+  func show(keyAccess: CloudKey.Access, provider: CloudProvider) {
     _ = mainScreen
     switch keyAccess {
-    case .denied: keyNotice.stringValue = String(localized: "OpenAI key needs access. Summaries use a local voice for now.")
-    case .missing: keyNotice.stringValue = String(localized: "No OpenAI key. Summaries use a local voice for now.")
+    case .denied: keyNotice.stringValue = String(format: String(localized: "%@ key needs access. Summaries use a local voice for now."), provider.name)
+    case .missing: keyNotice.stringValue = String(format: String(localized: "No %@ key. Summaries use a local voice for now."), provider.name)
     case .unknown, .ready: break
     }
     keyRow.isHidden = keyAccess == .unknown || keyAccess == .ready

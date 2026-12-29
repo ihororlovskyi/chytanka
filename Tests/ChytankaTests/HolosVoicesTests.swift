@@ -201,7 +201,7 @@ final class HolosVoicesTests: XCTestCase {
     let suite = UUID().uuidString
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    let delegate = AppDelegate(settingsDefaults: defaults, keys: OpenAIKey(read: { _ in .missing }))
+    let delegate = AppDelegate(settingsDefaults: defaults, keys: CloudKey(read: { _ in .missing }))
     let window = delegate.settingsWindow
     func group(_ paths: HolosPaths) throws -> VoiceGroup {
       delegate.holos = HolosWorker(paths: paths)
@@ -286,8 +286,8 @@ final class HolosVoicesTests: XCTestCase {
     defer { defaults.removePersistentDomain(forName: suite) }
     let speaker = Speaker(audio: { _, _, _ in XCTFail("Cloud request"); throw CancellationError() },
                           enqueue: { _, _ in XCTFail("Another voice") })
-    let delegate = AppDelegate(speaker: speaker, settingsDefaults: defaults, keys: OpenAIKey(read: { _ in .key("synthetic") }))
-    delegate.confirmCloudPool = { true }
+    let delegate = AppDelegate(speaker: speaker, settingsDefaults: defaults, keys: CloudKey(read: { _ in .key("synthetic") }))
+    delegate.confirmCloudPool = { _ in true }
     _ = try await delegate.keys.value(interactive: false)
     delegate.holos = HolosWorker(paths: try package())
     let holos = HolosVoice(name: "Speaker_2").identifier

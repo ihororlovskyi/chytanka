@@ -55,6 +55,19 @@ sentence: playback starts as soon as the first sentence is ready, while the
 next ones are prepared. **Stop** cancels the request or
 playback. Select Lesya to switch back, or remove the key from the voice list.
 
+## Optional Gemini voices
+
+**Fola** and **Koda** are voices of Gemini 3.8 Flash-Lite TTS. Create an API key in Google AI Studio and save it
+under **Settings… → Voices → Set or Remove Gemini API Key…**. It is stored in the Mac's Keychain, apart from the
+OpenAI key. Google does not list Ukrainian among the languages of this model, although it reads Ukrainian text, so
+listen to a sample first.
+
+With a Gemini voice selected, Chytanka sends the text it reads (up to 3,000 characters) to Google and asks it not to
+store the request. Turn billing on for the project of your key before you send anything private: without it Google may
+use the text to improve its products, and people may read it. Chytanka does not limit the cost, so watch it in
+Google AI Studio. An agent summary is one request. When Gemini refuses or does not start within 15 seconds,
+the local Ukrainian voice reads the summary. **Stop** is confirmed by the local voice.
+
 ## Optional HolosTTS voices
 
 Chytanka can read with HolosTTS voices that work on your Mac without the internet. They are not part of
@@ -155,10 +168,10 @@ Disconnect and reconnect an agent connected before v0.0.12, so that it reports t
 session. Without that its voice becomes free only when other sessions need it.
 
 **Settings… → Voices** lists all voices by provider. Check a voice to include it in the random
-selection and press the triangle to hear it. At first only the Apple voices are checked. An OpenAI voice joins
-when you check it and confirm that summaries may be sent to OpenAI, and it is picked only while its key
-can be used. A voice you uncheck can still be chosen by hand. When no checked voice is ready, each agent is
-read with its own voice. A sample of an OpenAI voice sends one fixed sentence and uses API credits.
+selection and press the triangle to hear it. At first only the Apple voices are checked. A voice of OpenAI or Gemini
+joins when you check it and confirm that summaries may be sent to that provider, and it is picked only while its
+key can be used. A voice you uncheck can still be chosen by hand. When no checked voice is ready, each agent is
+read with its own voice. A sample of an OpenAI or Gemini voice sends one fixed sentence and uses API credits.
 
 A new build may need your permission to read the OpenAI key. Agent summaries
 never open the macOS password dialog: until you allow it, the local Ukrainian

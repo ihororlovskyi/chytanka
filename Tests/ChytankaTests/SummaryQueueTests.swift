@@ -19,16 +19,16 @@ final class SummaryQueueTests: XCTestCase {
   private final class Keychain: @unchecked Sendable {
     private let gate = DispatchSemaphore(value: 0)
     private let lock = NSLock()
-    private var answer: OpenAIKey.Read = .denied
+    private var answer: CloudKey.Read = .denied
     private var held = false
     private var quiet = 0, asked = 0
     private func locked<T>(_ body: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return body() }
     var reads: Int { locked { quiet + asked } }
     var interactiveReads: Int { locked { asked } }
-    func answerAlways(_ value: OpenAIKey.Read) { locked { answer = value } }
+    func answerAlways(_ value: CloudKey.Read) { locked { answer = value } }
     func holdInteractive() { locked { held = true } }
     func releaseInteractive() { gate.signal() }
-    func read(_ interactive: Bool) -> OpenAIKey.Read {
+    func read(_ interactive: Bool) -> CloudKey.Read {
       let wait = locked {
         if interactive { asked += 1 } else { quiet += 1 }
         return interactive && held
@@ -91,7 +91,7 @@ final class SummaryQueueTests: XCTestCase {
     let keychain = Keychain()
     let cloud = Cloud()
     let startTimer = Timer()
-    private(set) var key: OpenAIKey!
+    private(set) var key: CloudKey!
     private(set) var notes: [String] = []
     var selected = "Вручну."
     private(set) var errors: [String] = []
@@ -116,7 +116,7 @@ final class SummaryQueueTests: XCTestCase {
       _ = NSApplication.shared
       defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
       let spoken = spoken, timer = timer, keychain = keychain, cloud = cloud, startTimer = startTimer
-      let key = OpenAIKey(read: { keychain.read($0) })
+      let key = CloudKey(read: { keychain.read($0) })
       self.key = key
       speaker = Speaker(
         audio: { text, _, summary in
@@ -670,7 +670,7 @@ final class SummaryQueueTests: XCTestCase {
   @MainActor
   private func openSettings(_ rig: Rig) -> SettingsWindow {
     let window = rig.app.settingsWindow
-    window.show(keyAccess: rig.key.access)
+    window.show(keyAccess: rig.key.access, provider: .openAI)
     return window
   }
 
@@ -680,7 +680,7 @@ final class SummaryQueueTests: XCTestCase {
   /// Every item is read exactly once and in order: by the cloud, or by the local voice.
   @MainActor
   func testWithoutTheKeyTheLocalVoiceReadsEveryItemInOrder() async throws {
-    for answer in [OpenAIKey.Read.denied, .missing] {
+    for answer in [CloudKey.Read.denied, .missing] {
       let rig = try Rig(locked: true)
       defer { rig.close() }
       rig.keychain.answerAlways(answer)
@@ -963,7 +963,7 @@ final class SummaryQueueTests: XCTestCase {
   func testReplacingTheKeyForgetsAnEarlierRead() async throws {
     let keychain = Keychain()
     keychain.holdInteractive()
-    let key = OpenAIKey(read: { keychain.read($0) })
+    let key = CloudKey(read: { keychain.read($0) })
     keychain.answerAlways(.key("old"))
     let first = Task { try await key.value(interactive: true) }
     while keychain.reads == 0 { try await Task.sleep(for: .milliseconds(2)) }

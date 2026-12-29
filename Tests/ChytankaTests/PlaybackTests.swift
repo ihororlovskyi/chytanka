@@ -131,7 +131,7 @@ extension PlaybackTests {
         return true // Never call play() in tests.
       })
       speaker.read(AsyncThrowingStream { $0.yield("Тест."); $0.finish() },
-                   voice: .cloud(.marin), speed: .normal) { error in
+                   voice: .cloud(.openAI(.marin)), speed: .normal) { error in
         XCTAssertTrue(error is Speaker.PlaybackFailure)
         failed.fulfill()
       }
