@@ -57,8 +57,10 @@ playback. Select Lesya to switch back, or remove the key from the voice list.
 
 ## Optional Gemini voices
 
-**Fola** and **Koda** are voices of Gemini 3.8 Flash-Lite TTS. Create an API key in Google AI Studio and save it
-under **Settings… → Voices → Set or Remove Gemini API Key…**. It is stored in the Mac's Keychain, apart from the
+Chytanka offers 70 voices of Gemini 3.8 Flash-Lite TTS, sorted by the use cases of Google AI Studio: Tutor, Commercial
+Voiceover, Instructional, Podcast, Storyteller, Digital Assistant, Call Center, Concierge, Tech Support and Professional.
+They are under **Gemini (AI)** in the voice lists and in the same categories under **Settings… → Voices**.
+Create an API key in Google AI Studio and save it under **Settings… → Voices → Set or Remove Gemini API Key…**. It is stored in the Mac's Keychain, apart from the
 OpenAI key. Google does not list Ukrainian among the languages of this model, although it reads Ukrainian text, so
 listen to a sample first.
 
@@ -168,7 +170,7 @@ Disconnect and reconnect an agent connected before v0.0.12, so that it reports t
 session. Without that its voice becomes free only when other sessions need it.
 
 **Settings… → Voices** lists all voices by provider. Check a voice to include it in the random
-selection, or check the title of a provider to include all its voices. Press the triangle to hear a voice. At first only the Apple voices are checked. A voice of OpenAI or Gemini
+selection, or check the title of a provider or a category to include all its voices. Press the triangle to hear a voice. At first only the Apple voices are checked. A voice of OpenAI or Gemini
 joins when you check it and confirm that summaries may be sent to that provider, and it is picked only while its
 key can be used. A voice you uncheck can still be chosen by hand. When no checked voice is ready, each agent is
 read with its own voice. A sample of an OpenAI or Gemini voice sends one fixed sentence and uses API credits.

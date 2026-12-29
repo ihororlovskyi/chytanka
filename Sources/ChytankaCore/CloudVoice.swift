@@ -11,9 +11,7 @@ public enum CloudProvider: CaseIterable, Sendable {
 public enum CloudVoice: Hashable, Sendable, CaseIterable {
   case openAI(OpenAIVoice), gemini(GeminiVoice)
 
-  public static var allCases: [CloudVoice] {
-    OpenAIVoice.allCases.map(CloudVoice.openAI) + GeminiVoice.allCases.map(CloudVoice.gemini)
-  }
+  public static let allCases = OpenAIVoice.allCases.map(CloudVoice.openAI) + GeminiVoice.allCases.map(CloudVoice.gemini)
 
   public init?(identifier: String?) {
     guard let voice = Self.allCases.first(where: { $0.identifier == identifier }) else { return nil }
@@ -23,4 +21,6 @@ public enum CloudVoice: Hashable, Sendable, CaseIterable {
   public var provider: CloudProvider { switch self { case .openAI: .openAI; case .gemini: .gemini } }
   public var identifier: String { switch self { case .openAI(let voice): voice.identifier; case .gemini(let voice): voice.identifier } }
   public var name: String { switch self { case .openAI(let voice): voice.name; case .gemini(let voice): voice.name } }
+  /// Only a provider with many voices sorts them.
+  public var category: String? { switch self { case .openAI: nil; case .gemini(let voice): voice.category } }
 }

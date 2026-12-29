@@ -22,9 +22,23 @@ final class VoiceMenuTests: XCTestCase {
       XCTAssertEqual(popup.item(withTitle: "Use Default Voice") != nil, index != 0)
       XCTAssertEqual(popup.item(withTitle: "Set or Remove OpenAI API Key…") != nil, index == 0)
       XCTAssertEqual(popup.item(withTitle: "Set or Remove Gemini API Key…") != nil, index == 0)
-      XCTAssertEqual(popup.itemTitles.filter { $0.hasPrefix("Gemini") }, ["Gemini · Fola (AI)", "Gemini · Koda (AI)"])
+      XCTAssertEqual(popup.itemTitles.filter { $0.hasPrefix("Gemini") }, ["Gemini (AI)"])
+      let categories = try XCTUnwrap(popup.item(withTitle: "Gemini (AI)")?.submenu).items
+      XCTAssertEqual(categories.map(\.title), GeminiVoice.categories.map(\.name))
+      XCTAssertEqual(categories.flatMap { $0.submenu?.items ?? [] }.map(\.title), GeminiVoice.allCases.map(\.name))
     }
     XCTAssertEqual(popups[1].titleOfSelectedItem, "Use Default Voice")
+    // The chosen Gemini voice is also in the list itself, so that the closed button names it.
+    VoicePreference(in: defaults).select(GeminiVoice.koda.identifier, for: .claude) { _ in true }
+    delegate.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
+    let claude = try XCTUnwrap(window.agents[.claude]?.voice)
+    XCTAssertEqual(claude.titleOfSelectedItem, "Gemini · Koda (AI)")
+    let submenus = try XCTUnwrap(claude.item(withTitle: "Gemini (AI)")?.submenu).items.compactMap(\.submenu)
+    XCTAssertEqual(submenus.flatMap(\.items).filter { $0.state == .on }.map(\.title), ["Koda"])
+    // With another voice it is only in its submenu again.
+    let local = try XCTUnwrap(Speaker.ukrainianVoices().first)
+    claude.menu?.performActionForItem(at: claude.indexOfItem(withTitle: Speaker.title(of: local)))
+    XCTAssertEqual(claude.itemTitles.filter { $0.hasPrefix("Gemini") }, ["Gemini (AI)"])
     // A voice that is no longer installed is named as missing and not replaced.
     VoicePreference(in: defaults).select("missing.voice", for: .pi) { _ in false }
     delegate.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))

@@ -2,7 +2,33 @@ import ChytankaCore
 import Foundation
 import XCTest
 
+extension GeminiVoice {
+  static let fola = voice("Fola"), koda = voice("Koda")
+  static func voice(_ name: String) -> GeminiVoice { allCases.first { $0.name == name }! }
+}
+
 final class GeminiVoiceTests: XCTestCase {
+  func testVoicesFollowTheUseCasesOfGoogleAIStudio() {
+    XCTAssertEqual(GeminiVoice.categories.map { "\($0.name): " + $0.voices.map(\.name).joined(separator: " ") }, [
+      "Tutor: Bodi Lumi Sola Varo Sadaltager Sulafat Zephyr",
+      "Commercial Voiceover: Koda Nika Tavi Zeno Kore",
+      "Instructional: Kira Ludo Mako Rina Algenib Despina Erinome Rasalgethi",
+      "Podcast: Brio Jori Rami Veda Alnilam Laomedeia",
+      "Storyteller: Enzo Riko Sami Zali Achird Zubenelgenubi",
+      "Digital Assistant: Gero Neno Olin Tari Algieba Aoede Autonoe Callirrhoe Enceladus Iapetus Umbriel",
+      "Call Center: Daro Fola Hali Milo Achernar Charon Puck",
+      "Concierge: Arlo Cleo Finn Lora Fenrir Leda Orus",
+      "Tech Support: Enya Jett Knox Nyla Sadachbia Vindemiatrix",
+      "Professional: Cruz Elio Tova Zuri Gacrux Pulcherrima Schedar",
+    ])
+    XCTAssertEqual(GeminiVoice.allCases.count, 70)
+    // Saved by earlier builds.
+    XCTAssertEqual([GeminiVoice.fola, .koda].map(\.identifier), ["chytanka.gemini.fola", "chytanka.gemini.koda"])
+    // At Google only the voices with a language have it in their names.
+    let request = GeminiVoice.voice("Kore").readingRequest(for: "Готово.") as NSDictionary
+    XCTAssertEqual(request.value(forKeyPath: "generation_config.speech_config.voice") as? [String], ["kore"])
+  }
+
   func testRequestIsAPlainTranscriptThatIsNotStored() throws {
     let request = GeminiVoice.koda.readingRequest(for: "Тип <T> готовий.") as NSDictionary
     XCTAssertEqual(request["model"] as? String, "gemini-3.8-flash-lite-tts")
@@ -10,8 +36,7 @@ final class GeminiVoiceTests: XCTestCase {
     XCTAssertEqual(request.value(forKeyPath: "generation_config.speech_config.voice") as? [String], ["en-us-koda"])
     let content = try XCTUnwrap((request["input"] as? [[String: Any]])?.first?["content"] as? [[String: String]])
     XCTAssertEqual(content, [["type": "text", "text": "Тип  T  готовий."]], "no instructions and no sound tags")
-    XCTAssertEqual(CloudProvider.gemini.voices.map(\.name), ["Fola", "Koda"])
-    XCTAssertEqual(Set(CloudVoice.allCases.map(\.identifier)).count, 7)
+    XCTAssertEqual(Set(CloudVoice.allCases.map(\.identifier)).count, 75)
     for voice in CloudVoice.allCases { XCTAssertEqual(CloudVoice(identifier: voice.identifier), voice) }
   }
 

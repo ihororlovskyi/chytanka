@@ -44,8 +44,8 @@ extension AppDelegate {
 
   func refreshVoicesPane(_ window: SettingsWindow) {
     let pooled = Set(pooledVoices)
-    func row(_ identifier: String, _ name: String, ready: Bool = true) -> VoiceRow {
-      VoiceRow(identifier: identifier, name: name, included: pooled.contains(identifier),
+    func row(_ identifier: String, _ name: String, category: String? = nil, ready: Bool = true) -> VoiceRow {
+      VoiceRow(identifier: identifier, name: name, category: category, included: pooled.contains(identifier),
                isReady: ready, isPlaying: sampleVoice == identifier)
     }
     var groups = [VoiceGroup(title: "Apple", voices: Speaker.ukrainianVoices().map { row($0.identifier, Speaker.title(of: $0)) })]
@@ -58,7 +58,7 @@ extension AppDelegate {
           : access == .denied ? String(localized: "Needs access to the key") : nil,
         note: String(format: String(localized: "A sample sends one fixed sentence to %@ and uses API credits."), provider.name),
         setup: access == .denied ? String(localized: "Allow Access…") : Self.keyTitle(provider),
-        voices: provider.voices.map { row($0.identifier, $0.name, ready: access != .missing) }))
+        voices: provider.voices.map { row($0.identifier, $0.name, category: $0.category, ready: access != .missing) }))
     }
     var holosGroup = VoiceGroup(title: Self.holosTitle, voices: holos.paths.voices.map { row($0.identifier, $0.name) })
     if let problem = holos.paths.problem {

@@ -3,6 +3,8 @@ import AppKit
 struct VoiceRow: Equatable {
   let identifier: String
   let name: String
+  /// Voices with a category are shown under it, folded until the user opens it.
+  var category: String?
   var included = false
   /// A voice that cannot be used now may leave the pool but not enter it.
   var isReady = true
@@ -29,14 +31,18 @@ final class VoicesPane: NSView {
 
   let hint = NSTextField(wrappingLabelWithString: "")
   private(set) var controls: [String: Controls] = [:]
-  /// The checkbox before the title of a group.
+  /// The checkbox before the title of a group or a category.
   private(set) var allButtons: [String: NSButton] = [:]
+  /// The triangles of the categories.
+  private(set) var foldButtons: [String: NSButton] = [:]
   private(set) var setupButtons: [String: NSButton] = [:]
   private(set) var groups: [VoiceGroup] = []
   var onInclude: (([String], Bool) -> Void)?
   var onPlay: ((String) -> Void)?
   var onSetup: ((String) -> Void)?
 
+  private var categoryLists: [String: NSStackView] = [:]
+  private var counts: [String: NSTextField] = [:]
   private let scroll = NSScrollView()
   private static let height: CGFloat = 480
 
@@ -84,24 +90,38 @@ final class VoicesPane: NSView {
       row.play.toolTip = action
       row.play.setAccessibilityLabel(voice.name + ", " + action)
     }
-    for group in groups {
-      guard let all = allButtons[group.title] else { continue }
-      let included = group.voices.filter(\.included).count
-      all.state = included == 0 ? .off : (included == group.voices.count ? .on : .mixed)
-      all.isEnabled = included > 0 || group.voices.contains(where: \.isReady)
+    for (title, all) in allButtons {
+      let voices = voices(under: title), included = voices.filter(\.included).count
+      all.state = included == 0 ? .off : (included == voices.count ? .on : .mixed)
+      all.isEnabled = included > 0 || voices.contains(where: \.isReady)
+      counts[title]?.stringValue = "\(included)/\(voices.count)"
     }
   }
 
+  /// The voices of a group or of a category.
+  private func voices(under title: String) -> [VoiceRow] {
+    groups.first { $0.title == title }?.voices ?? groups.flatMap(\.voices).filter { $0.category == title }
+  }
+
   private static func layout(_ groups: [VoiceGroup]) -> [[String?]] {
-    groups.map { [$0.title, $0.status, $0.note, $0.setup] + $0.voices.flatMap { [$0.identifier, $0.name] } }
+    groups.map { [$0.title, $0.status, $0.note, $0.setup] + $0.voices.flatMap { [$0.identifier, $0.name, $0.category] } }
   }
 
   private func build() {
     controls = [:]
     allButtons = [:]
     setupButtons = [:]
+    categoryLists = [:]
+    counts = [:]
+    // The open categories stay open when the list is built again.
+    let open = Set(foldButtons.filter { $0.value.state == .on }.keys)
+    foldButtons = [:]
     let place = scroll.contentView.bounds.origin
     let content = SettingsWindow.screen(groups.map(section))
+    for (category, fold) in foldButtons {
+      fold.state = open.contains(category) ? .on : .off
+      showVoices(of: category)
+    }
     let page = FlippedView()
     page.translatesAutoresizingMaskIntoConstraints = false
     content.translatesAutoresizingMaskIntoConstraints = false
@@ -121,7 +141,8 @@ final class VoicesPane: NSView {
   }
 
   private func section(_ group: VoiceGroup) -> NSView {
-    var rows: [NSView] = group.voices.map { voice in
+    var rows: [NSView] = [], categories: [(name: String, rows: [NSView])] = []
+    for voice in group.voices {
       let include = NSButton(checkboxWithTitle: voice.name, target: self, action: #selector(include(_:)))
       include.toolTip = String(localized: "Include in random selection")
       include.setAccessibilityLabel(voice.name + ", " + String(localized: "Include in random selection"))
@@ -129,7 +150,15 @@ final class VoicesPane: NSView {
       play.isBordered = false
       for button in [include, play] { button.identifier = NSUserInterfaceItemIdentifier(voice.identifier) }
       controls[voice.identifier] = Controls(include: include, play: play)
-      return SettingsWindow.row(include, play, height: 30)
+      let row = SettingsWindow.row(include, play, height: 30, indent: voice.category == nil ? 0 : 38)
+      guard let category = voice.category else { rows.append(row); continue }
+      if categories.last?.name != category { categories.append((category, [])) }
+      categories[categories.count - 1].rows.append(row)
+    }
+    for category in categories {
+      let list = SettingsWindow.list([header(of: category.name)] + category.rows)
+      categoryLists[category.name] = list
+      rows.append(list)
     }
     if let note = group.note {
       let label = NSTextField(wrappingLabelWithString: note)
@@ -149,16 +178,46 @@ final class VoicesPane: NSView {
     }
     let title = group.title + (group.status.map { " - " + $0 } ?? "")
     if group.voices.isEmpty { return SettingsWindow.section(title, rows) }
-    let all = NSButton(checkboxWithTitle: "", target: self, action: #selector(includeAll(_:)))
+    let all = allButton(title, of: group.title)
     all.attributedTitle = NSAttributedString(string: title, attributes: [
       .font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.secondaryLabelColor,
     ])
+    return SettingsWindow.section(titled: all, rows)
+  }
+
+  private func allButton(_ title: String, of voices: String) -> NSButton {
+    let all = NSButton(checkboxWithTitle: title, target: self, action: #selector(includeAll(_:)))
     all.allowsMixedState = true
-    all.identifier = NSUserInterfaceItemIdentifier(group.title)
+    all.identifier = NSUserInterfaceItemIdentifier(voices)
     all.toolTip = String(localized: "All Voices")
     all.setAccessibilityLabel(title + ", " + String(localized: "All Voices"))
-    allButtons[group.title] = all
-    return SettingsWindow.section(titled: all, rows)
+    allButtons[voices] = all
+    return all
+  }
+
+  private func header(of category: String) -> NSView {
+    let fold = NSButton(title: "", target: self, action: #selector(fold(_:)))
+    fold.bezelStyle = .disclosure
+    fold.setButtonType(.pushOnPushOff)
+    fold.identifier = NSUserInterfaceItemIdentifier(category)
+    fold.setAccessibilityLabel(category + ", " + String(localized: "Show Voices"))
+    foldButtons[category] = fold
+    let count = NSTextField(labelWithString: "")
+    count.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+    count.textColor = .secondaryLabelColor
+    counts[category] = count
+    let title = NSStackView(views: [fold, allButton(category, of: category)])
+    title.spacing = 6
+    return SettingsWindow.row(title, count, height: 34)
+  }
+
+  private func showVoices(of category: String) {
+    let isOpen = foldButtons[category]?.state == .on
+    for view in categoryLists[category]?.arrangedSubviews.dropFirst() ?? [] { view.isHidden = !isOpen }
+  }
+
+  @objc private func fold(_ sender: NSButton) {
+    if let category = sender.identifier?.rawValue { showVoices(of: category) }
   }
 
   @objc private func include(_ sender: NSButton) {
@@ -166,11 +225,11 @@ final class VoicesPane: NSView {
     onInclude?([voice], sender.state == .on)
   }
 
-  /// Checks the whole group, or clears it when all of it is checked.
+  /// Checks the whole group or category, or clears it when all of it is checked.
   @objc private func includeAll(_ sender: NSButton) {
-    guard let group = groups.first(where: { $0.title == sender.identifier?.rawValue }) else { return }
-    let include = group.voices.contains { !$0.included && $0.isReady }
-    onInclude?(group.voices.filter { $0.included != include && ($0.isReady || !include) }.map(\.identifier), include)
+    guard let title = sender.identifier?.rawValue else { return }
+    let voices = voices(under: title), include = voices.contains { !$0.included && $0.isReady }
+    onInclude?(voices.filter { $0.included != include && ($0.isReady || !include) }.map(\.identifier), include)
   }
 
   @objc private func play(_ sender: NSButton) {

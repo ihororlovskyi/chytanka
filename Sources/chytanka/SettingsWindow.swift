@@ -199,10 +199,10 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     return label
   }
 
-  static func row(_ leading: NSView, _ trailing: NSView, height: CGFloat = 44) -> NSView {
+  static func row(_ leading: NSView, _ trailing: NSView, height: CGFloat = 44, indent: CGFloat = 0) -> NSView {
     let row = NSStackView(views: [leading, NSView(), trailing])
     row.alignment = .centerY
-    row.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+    row.edgeInsets = NSEdgeInsets(top: 0, left: 14 + indent, bottom: 0, right: 14)
     row.heightAnchor.constraint(greaterThanOrEqualToConstant: height).isActive = true
     return row
   }
@@ -213,7 +213,8 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     return section(titled: title, rows)
   }
 
-  static func section(titled title: NSView?, _ rows: [NSView]) -> NSView {
+  /// Rows with a line between each two.
+  static func list(_ rows: [NSView]) -> NSStackView {
     let stack = NSStackView()
     stack.orientation = .vertical
     stack.spacing = 0
@@ -227,6 +228,11 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
       stack.addArrangedSubview(row)
       row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
+    return stack
+  }
+
+  static func section(titled title: NSView?, _ rows: [NSView]) -> NSView {
+    let stack = list(rows)
     let card = NSBox()
     card.boxType = .custom
     card.cornerRadius = 10
