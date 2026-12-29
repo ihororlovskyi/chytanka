@@ -41,14 +41,14 @@ requirement() {
 }
 
 install_version() {
-  # $1 is a tag of GitHub, or a number, whose tag may have a v or not.
+  # $1 is a tag of GitHub or a number with or without a v. The tag may have the other form.
   NUMBER=${1#v}
   ASSET=v$NUMBER
-  case "$1" in
-    v*) TAGS=$1 ;;
-    0.0.[1-6]|0.0.6-rc.1) TAGS=$1 ASSET=$NUMBER ;;
+  case "$NUMBER" in
+    0.0.[1-6]|0.0.6-rc.1) TAGS=$NUMBER ASSET=$NUMBER ;;
     0.0.[7-9]|0.0.1[0-2]) TAGS=v$NUMBER ;;
-    *) TAGS="$1 v$1" ;;
+    "$1") TAGS="$1 v$1" ;;
+    *) TAGS="$1 $NUMBER" ;;
   esac
   TMP=$(mktemp -d)
   trap 'rm -rf "$TMP"' EXIT
@@ -57,12 +57,13 @@ install_version() {
   FOUND=
   for TAG in $TAGS; do
     if curl -fsSL -o "$TMP/Chytanka.zip" \
-      "https://github.com/$REPO/releases/download/$TAG/Chytanka-$ASSET.zip"; then
+      "https://github.com/$REPO/releases/download/$TAG/Chytanka-$ASSET.zip" 2>>"$TMP/errors"; then
       FOUND=1
       break
     fi
   done
   if [ -z "$FOUND" ]; then
+    cat "$TMP/errors" >&2
     echo "Could not download Chytanka v$NUMBER" >&2
     exit 1
   fi

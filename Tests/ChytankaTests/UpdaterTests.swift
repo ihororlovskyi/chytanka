@@ -216,14 +216,12 @@ final class UpdaterTests: XCTestCase {
     XCTAssertTrue(updater.copyRow.isHidden)
   }
 
-  /// Runs a copy of the installer against a stand-in app. Its curl never downloads anything.
-  func testInstallerUpdatesAReleaseCandidateToItsRelease() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  /// A copy of the installer for a stand-in app in `root`. Its curl never downloads anything.
+  private func installer(in root: URL, curl: String) throws -> ([String]) throws -> String {
     let app = root.appendingPathComponent("Chytanka.app"), bin = root.appendingPathComponent("bin")
     for folder in [app.appendingPathComponent("Contents"), bin] {
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
-    defer { try? FileManager.default.removeItem(at: root) }
     let source = StatusIconTests.resources.deletingLastPathComponent().appendingPathComponent("install.sh")
     let script = try String(contentsOf: source, encoding: .utf8)
       .replacingOccurrences(of: "/Applications/Chytanka.app", with: app.path)
@@ -231,28 +229,69 @@ final class UpdaterTests: XCTestCase {
     XCTAssertFalse(script.contains("\"/Applications"))
     let copy = root.appendingPathComponent("install.sh")
     try script.write(to: copy, atomically: true, encoding: .utf8)
-    for (name, body) in [("curl", "case \"$*\" in *api.github.com*) echo '\"tag_name\": \"v0.0.11\"' ;; *) exit 1 ;; esac"),
+    // Without ditto an installation ends before it touches the app.
+    for (name, body) in [("curl", curl), ("ditto", "exit 1"),
                          ("pkill", "exit 0"), ("tccutil", "exit 0"), ("open", "exit 0")] {
       let stub = bin.appendingPathComponent(name)
       try ("#!/bin/sh\n" + body + "\n").write(to: stub, atomically: true, encoding: .utf8)
       try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stub.path)
     }
-    for (candidate, updates) in [("rc1", true), (nil, false)] {
-      var info: [String: Any] = ["CFBundleShortVersionString": "0.0.11"]
-      info[AboutInfo.prereleaseKey] = candidate
-      try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
-        .write(to: app.appendingPathComponent("Contents/Info.plist"))
+    return { arguments in
       let process = Process(), output = Pipe()
       process.executableURL = URL(fileURLWithPath: "/bin/sh")
-      process.arguments = [copy.path, "update"]
+      process.arguments = [copy.path] + arguments
       process.environment = ["PATH": bin.path + ":/usr/bin:/bin", "TMPDIR": NSTemporaryDirectory()]
       process.standardOutput = output
       process.standardError = output
       try process.run()
       let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
       process.waitUntilExit()
+      return text
+    }
+  }
+
+  func testInstallerUpdatesAReleaseCandidateToItsRelease() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let run = try installer(in: root, curl: "case \"$*\" in *api.github.com*) echo '\"tag_name\": \"v0.0.11\"' ;; *) exit 1 ;; esac")
+    for (candidate, updates) in [("rc1", true), (nil, false)] {
+      var info: [String: Any] = ["CFBundleShortVersionString": "0.0.11"]
+      info[AboutInfo.prereleaseKey] = candidate
+      try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        .write(to: root.appendingPathComponent("Chytanka.app/Contents/Info.plist"))
+      let text = try run(["update"])
       XCTAssertEqual(text.contains("Downloading Chytanka v0.0.11"), updates, text)
       XCTAssertEqual(text.contains("up to date"), !updates, text)
+    }
+  }
+
+  func testInstallerFindsAReleaseWhicheverFormItsTagHas() throws {
+    for (version, tag, requests) in [
+      ("0.0.5", "0.0.5", ["0.0.5/Chytanka-0.0.5"]),
+      ("v0.0.5", "0.0.5", ["0.0.5/Chytanka-0.0.5"]),
+      ("0.0.12", "v0.0.12", ["v0.0.12/Chytanka-v0.0.12"]),
+      ("v0.0.12", "v0.0.12", ["v0.0.12/Chytanka-v0.0.12"]),
+      ("0.0.13", "0.0.13", ["0.0.13/Chytanka-v0.0.13"]),
+      ("0.0.13", "v0.0.13", ["0.0.13/Chytanka-v0.0.13", "v0.0.13/Chytanka-v0.0.13"]),
+      ("v0.0.13", "0.0.13", ["v0.0.13/Chytanka-v0.0.13", "0.0.13/Chytanka-v0.0.13"]),
+      ("v0.0.13", "v0.0.13", ["v0.0.13/Chytanka-v0.0.13"]),
+      ("0.0.13", "none", ["0.0.13/Chytanka-v0.0.13", "v0.0.13/Chytanka-v0.0.13"]),
+    ] {
+      let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      defer { try? FileManager.default.removeItem(at: root) }
+      let log = root.appendingPathComponent("requests")
+      let run = try installer(in: root, curl: """
+        for url; do :; done
+        echo "${url#*/releases/download/}" >> '\(log.path)'
+        case "$url" in */download/\(tag)/*) exit 0 ;; esac
+        echo "curl: (22) 404" >&2
+        exit 22
+        """)
+      let text = try run(["install", version])
+      XCTAssertEqual(try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init),
+                     requests.map { $0 + ".zip" }, "\(version) \(tag)")
+      XCTAssertEqual(text.contains("404"), tag == "none", text)
+      XCTAssertEqual(text.contains("Could not download"), tag == "none", text)
     }
   }
 
