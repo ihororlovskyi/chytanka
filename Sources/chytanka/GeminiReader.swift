@@ -41,6 +41,8 @@ enum GeminiReader {
     request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     request.httpBody = try JSONSerialization.data(withJSONObject: voice.readingRequest(for: text))
+    // Not even in memory.
+    configuration.urlCache = nil
     let session = URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
     defer { session.invalidateAndCancel() }
     let answer: Data, response: URLResponse

@@ -396,9 +396,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       }
   }
 
-  /// The first provider in use whose key cannot be read. Settings shows one at a time.
+  /// A provider in use whose key cannot be read. Settings shows one at a time.
   private var lockedProvider: CloudProvider? {
-    CloudProvider.allCases.first { uses($0) && [.denied, .missing].contains(keys(of: $0).access) }
+    let used = CloudProvider.allCases.filter(uses)
+    // The one with a button first.
+    return used.first { keys(of: $0).access == .denied } ?? used.first { keys(of: $0).access == .missing }
   }
 
   /// Reads the key quietly, only to know whether it can be used.
@@ -1065,7 +1067,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     fillVoices(menu, for: agent)
     if agent == nil {
       menu.addItem(.separator())
-      for (provider, action) in [(CloudProvider.gemini, #selector(setGeminiKey)), (.openAI, #selector(setOpenAIKey))] {
+      for (provider, action) in [(CloudProvider.openAI, #selector(setOpenAIKey)), (.gemini, #selector(setGeminiKey))] {
         menu.addItem(withTitle: Self.keyTitle(provider), action: action, keyEquivalent: "").target = self
       }
     }
@@ -1141,6 +1143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       confirmCloudVoice(voice, agent: choice.agent, upgrading: upgrading)
     }
     guard changed else { return }
+    if let provider = CloudVoice(identifier: choice.identifier)?.provider { checkKey(of: provider) }
     // A summary ends in the voice it started with, and the next one takes the new voice.
     // Only a selection read by the shared voice stops.
     if choice.agent == nil, readingSummary == nil, speaker.activeCloudVoice != nil || selectionInFlight {
@@ -1194,6 +1197,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   @objc private func setOpenAIKey() { setKey(of: .openAI) }
   @objc private func setGeminiKey() { setKey(of: .gemini) }
 
+  /// Stops what needs the removed key, and nothing of the other provider.
+  func stopUsing(_ provider: CloudProvider) {
+    let selection = voicePreference.cloudVoice?.provider == provider || provider == .openAI && translationPreference.isEnabled
+    if speaker.activeCloudVoice?.provider == provider || selectionInFlight && selection { stopReading() }
+    // Without a sample the player of short messages holds the spoken Stop, which only OpenAI makes.
+    if (sampleVoice.map { CloudVoice(identifier: $0)?.provider == provider } ?? (provider == .openAI)) {
+      confirmation.cancel()
+      feedback.stop()
+    }
+  }
+
   func setKey(of provider: CloudProvider) {
     defer { refreshSettings(settingsWindow) }
     NSApp.activate(ignoringOtherApps: true)
@@ -1216,10 +1230,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       } else if choice == .alertThirdButtonReturn {
         try CloudReader.storeKey("", for: provider)
         keys(of: provider).replace(with: nil)
-        if speaker.activeCloudVoice?.provider == provider || selectionInFlight { stopReading() }
-        confirmation.cancel()
-        feedback.stop()
-        voicePreference.clearCloudSelection(of: provider)
+        stopUsing(provider)
+        voicePreference.clearCloudSelection(of: provider, local: Speaker.ukrainianVoices().first?.identifier)
         dropFromPool(provider)
       }
     } catch {

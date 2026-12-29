@@ -41,12 +41,12 @@ final class OpenAIVoiceTests: XCTestCase {
       let reopened = try XCTUnwrap(UserDefaults(suiteName: name))
       XCTAssertEqual(VoicePreference(in: reopened).cloudVoice, .openAI(voice))
       XCTAssertEqual(ReadingSpeed.current(in: reopened), .fast)
-      preference.clearCloudSelection(of: .openAI)
+      preference.clearCloudSelection(of: .openAI, local: "lesya")
       XCTAssertNil(preference.identifier)
     }
     preference.select("local.lesya", for: nil) { _ in true }
     XCTAssertNil(preference.cloudVoice)
-    preference.clearCloudSelection(of: .openAI)
+    preference.clearCloudSelection(of: .openAI, local: "lesya")
     XCTAssertEqual(preference.identifier, "local.lesya")
   }
 

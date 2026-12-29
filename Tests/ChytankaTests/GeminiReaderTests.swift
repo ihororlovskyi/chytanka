@@ -26,7 +26,9 @@ final class GeminiReaderTests: XCTestCase {
   private func read() async throws -> Data {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [Server.self]
-    return try await GeminiReader.audio(for: "Готово.", voice: .fola, key: "synthetic", configuration: configuration)
+    let audio = try await GeminiReader.audio(for: "Готово.", voice: .fola, key: "synthetic", configuration: configuration)
+    XCTAssertNil(configuration.urlCache)
+    return audio
   }
 
   override func setUp() { Server.requests = [] }
@@ -41,7 +43,6 @@ final class GeminiReaderTests: XCTestCase {
     XCTAssertEqual(request.httpMethod, "POST")
     XCTAssertEqual(request.url?.absoluteString, "https://generativelanguage.googleapis.com/v1beta/interactions")
     XCTAssertEqual(request.value(forHTTPHeaderField: "x-goog-api-key"), "synthetic")
-    XCTAssertNil(URLSessionConfiguration.ephemeral.urlCache?.cachedResponse(for: request))
   }
 
   func testErrorsAreNamedAndNeverRepeated() async {

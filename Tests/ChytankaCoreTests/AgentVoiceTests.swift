@@ -84,7 +84,7 @@ final class AgentVoiceTests: XCTestCase {
     local("missing", .claude)
     XCTAssertEqual(route(.claude), .unavailable)
     XCTAssertTrue(voice.select(cedar, for: .codex) { _ in true })
-    voice.clearCloudSelection(of: .openAI)
+    voice.clearCloudSelection(of: .openAI, local: "lesya")
     XCTAssertNil(voice.identifier)
     XCTAssertNil(voice.overrideIdentifier(for: .codex))
     XCTAssertEqual(route(.codex), .local("enhanced"))

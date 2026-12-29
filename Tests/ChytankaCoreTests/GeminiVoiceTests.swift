@@ -37,10 +37,15 @@ final class GeminiVoiceTests: XCTestCase {
     XCTAssertFalse(voice.select(GeminiVoice.fola.identifier, for: nil) { _ in false }, "needs consent")
     XCTAssertTrue(voice.select(GeminiVoice.fola.identifier, for: nil) { $0 == .gemini(.fola) })
     XCTAssertTrue(voice.select(OpenAIVoice.ash.identifier, for: .codex) { _ in true })
-    voice.clearCloudSelection(of: .openAI)
+    XCTAssertEqual(voice.summaryVoice(for: .claude) { ["lesya"] }, .cloud(.gemini(.fola)))
+    voice.clearCloudSelection(of: .openAI, local: nil)
+    XCTAssertEqual(voice.summaryVoice(for: .codex) { [] }, .cloud(.openAI(.ash)), "without a local voice it stays and cannot speak")
+    voice.clearCloudSelection(of: .openAI, local: "lesya")
     XCTAssertEqual(voice.cloudVoice, .gemini(.fola))
-    XCTAssertNil(voice.overrideIdentifier(for: .codex))
-    voice.clearCloudSelection(of: .gemini)
+    // Codex was never allowed to go to Gemini, so it does not inherit the shared voice.
+    XCTAssertEqual(voice.summaryVoice(for: .codex) { ["lesya"] }, .local("lesya"))
+    XCTAssertEqual(voice.summaryVoice(for: .claude) { ["lesya"] }, .cloud(.gemini(.fola)))
+    voice.clearCloudSelection(of: .gemini, local: "lesya")
     XCTAssertNil(voice.cloudVoice)
   }
 }

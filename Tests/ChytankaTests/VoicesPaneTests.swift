@@ -230,6 +230,30 @@ final class VoicesPaneTests: XCTestCase {
   }
 
   @MainActor
+  func testRemovingOneKeyStopsOnlyItsOwnSound() async throws {
+    let rig = Rig(key: .key("synthetic"), gemini: .key("synthetic"))
+    defer { rig.close() }
+    // Requests that never end, so that both players stay busy.
+    let hang: @Sendable (String, CloudVoice, Bool) async throws -> Data = { _, _, _ in
+      try await Task.sleep(for: .seconds(60))
+      return Data()
+    }
+    let speaker = Speaker(audio: hang), feedback = Speaker(audio: hang)
+    let delegate = AppDelegate(speaker: speaker, feedback: feedback, settingsDefaults: rig.defaults,
+                               keys: rig.delegate.keys, geminiKeys: rig.delegate.geminiKeys)
+    delegate.toggleSample(ash)
+    delegate.stopUsing(.gemini)
+    XCTAssertEqual(delegate.sampleVoice, ash)
+    delegate.stopUsing(.openAI)
+    XCTAssertNil(delegate.sampleVoice)
+    speaker.read(SentenceSplitter.stream("Готово."), voice: .cloud(.gemini(.fola)), speed: .normal) { _ in }
+    delegate.stopUsing(.openAI)
+    XCTAssertTrue(speaker.isSpeaking)
+    delegate.stopUsing(.gemini)
+    XCTAssertFalse(speaker.isSpeaking)
+  }
+
+  @MainActor
   func testAGeminiSelectionAsksForItsOwnKey() async throws {
     let rig = Rig(key: .key("synthetic"), gemini: .missing)
     defer { rig.close() }

@@ -71,10 +71,17 @@ public struct VoicePreference {
     return mixed ? (manual ?? agent) : nil
   }
 
-  public func clearCloudSelection(of provider: CloudProvider) {
+  /// The key of the provider was removed. An agent with a voice of its own must not fall through to a
+  /// shared voice of another provider, which the user never allowed for it: it gets `local` instead, or
+  /// keeps the voice that cannot speak.
+  public func clearCloudSelection(of provider: CloudProvider, local: String?) {
     if cloudVoice?.provider == provider { defaults.removeObject(forKey: key) }
     for agent in SummaryAgent.allCases where CloudVoice(identifier: overrideIdentifier(for: agent))?.provider == provider {
-      defaults.removeObject(forKey: overrideKey(agent))
+      if cloudVoice == nil {
+        defaults.removeObject(forKey: overrideKey(agent))
+      } else if let local {
+        defaults.set(local, forKey: overrideKey(agent))
+      }
     }
   }
 }

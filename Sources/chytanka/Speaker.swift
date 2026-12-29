@@ -231,7 +231,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   }
 
   func playCloudAudio(_ audio: Data, speed: ReadingSpeed) throws {
-    let player = try AVAudioPlayer(data: audio)
+    guard let player = try? AVAudioPlayer(data: audio) else { throw PlaybackFailure() }
     player.delegate = self
     if speed != .normal {
       player.enableRate = true

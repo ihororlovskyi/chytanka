@@ -52,7 +52,7 @@ final class VoiceMenuTests: XCTestCase {
     // The same voices as in Settings, without the key setup and the agent choices.
     let shared = delegate.settingsWindow.voice.itemTitles
     XCTAssertEqual(menu.items.map(\.title), Array(shared.dropLast(3)))
-    XCTAssertEqual(shared.last, "Set or Remove OpenAI API Key…")
+    XCTAssertEqual(shared.last, "Set or Remove Gemini API Key…")
     // A local voice needs no confirmation.
     let local = try XCTUnwrap(Speaker.ukrainianVoices().first)
     menu.performActionForItem(at: menu.indexOfItem(withTitle: Speaker.title(of: local)))
