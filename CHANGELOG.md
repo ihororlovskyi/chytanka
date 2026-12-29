@@ -4,7 +4,8 @@
 
 ### English
 
-- **Voices** is a new tab of **Settings**. It lists every voice by provider, plays a sample and lets you choose which voices take part in the random selection.
+- **Voices** is a new tab of **Settings**. It lists every voice by provider, plays a sample and lets you choose which voices take part in the random selection, one by one or a whole provider at once.
+- **Agents** is a new tab of **Settings** with everything about agent summaries. **Translate English Selections** is now under **Launch at Login**.
 - **Random Voice for Each Session** replaces **Random Local Voice for Each Session**. It picks only from the voices you checked. OpenAI voices join only after you check and confirm them.
 - A session keeps its voice until it ends, and then another session can get it. Disconnect and reconnect Claude Code, Codex CLI and Pi once to turn this on.
 - Optional HolosTTS voices already on your Mac work in the published app, without the internet. Chytanka finds the package by itself, ends its process after five quiet minutes and gives it no access to the network or to other apps.
@@ -13,7 +14,8 @@
 
 ### Українською
 
-- **Голоси** - нова вкладка **Налаштувань**. Вона показує всі голоси за провайдерами, дає їх прослухати й вибрати, які з них беруть участь у випадковому виборі.
+- **Голоси** - нова вкладка **Налаштувань**. Вона показує всі голоси за провайдерами, дає їх прослухати й вибрати, які з них беруть участь у випадковому виборі: по одному або всі голоси провайдера разом.
+- **Агенти** - нова вкладка **Налаштувань** з усім про висновки агентів. **Перекладати англійське виділення** тепер під пунктом **Запускати під час входу**.
 - **Випадковий голос для кожної сесії** замінює **Випадковий локальний голос для кожної сесії**. Він бере лише позначені голоси. Голоси OpenAI додаються тільки після позначки й підтвердження.
 - Сесія тримає свій голос до завершення, а потім його може отримати інша. Щоб це запрацювало, один раз від’єднайте й підключіть знову Claude Code, Codex CLI та Pi.
 - Необов’язкові голоси HolosTTS, які вже є на вашому Mac, працюють в опублікованій програмі без інтернету. Читанка сама знаходить пакет, завершує його процес після п’яти хвилин тиші й не дає йому доступу до мережі та інших програм.

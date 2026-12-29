@@ -344,7 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }()
 
   @objc private func showSettings() {
-    if !settingsWindow.isVisible { settingsWindow.show(agents: false) }
+    if !settingsWindow.isVisible { settingsWindow.show(.general) }
     refreshSettings(settingsWindow)
     NSApp.activate(ignoringOtherApps: true)
     settingsWindow.makeKeyAndOrderFront(nil)
@@ -369,17 +369,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     let locked = lockedProvider
     window.show(keyAccess: locked.map { keys(of: $0).access } ?? .unknown, provider: locked ?? .openAI)
     window.summaries.state = summaries.isEnabled ? .on : .off
-    window.agentsRow.isEnabled = summaries.isEnabled
     window.summariesUnavailable.isHidden = summaryAvailable
     window.sessionVoices.state = sessionVoices.isEnabled ? .on : .off
+    window.sessionVoices.isEnabled = summaries.isEnabled
     refreshVoicesPane(window)
     let random = usesRandomVoices
     for (agent, controls) in window.agents {
       controls.read.state = summaries[agent] ? .on : .off
-      controls.read.isEnabled = summaryAvailable
+      controls.read.isEnabled = summaryAvailable && summaries.isEnabled
+      controls.manage.isEnabled = summaries.isEnabled
       rebuildVoices(controls.voice, for: agent)
       // The saved choice stays and works again once each session no longer has its own voice.
-      controls.voice.isEnabled = !random
+      controls.voice.isEnabled = !random && summaries.isEnabled
     }
   }
 

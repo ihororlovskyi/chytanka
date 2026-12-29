@@ -97,7 +97,7 @@
 "Pi loads this TypeScript extension in every session. It calls Chytanka’s local Python adapter." = "Pi завантажує це розширення TypeScript у кожній сесії. Воно викликає локальний Python-адаптер Читанки.";
 "Chytanka Settings" = "Налаштування Читанки";
 "General" = "Загальні";
-"Agents & Voices" = "Агенти й голоси";
+"Agents" = "Агенти";
 "Random Voice for Each Session" = "Випадковий голос для кожної сесії";
 "Include in random selection" = "Брати у випадковий вибір";
 "Play Sample" = "Прослухати";
@@ -115,13 +115,12 @@
 "The local HolosTTS process stopped. No other voice was used." = "Локальний процес HolosTTS зупинився. Інший голос не використано.";
 "Needs access to the key" = "Потрібен доступ до ключа";
 "A sample sends one fixed sentence to %@ and uses API credits." = "Прослуховування надсилає одне незмінне речення до %@ й витрачає кредити API.";
-"Checked voices take part in Random Voice for Each Session, which is off. Turn it on in General → Agents & Voices." = "Позначені голоси беруть участь у випадковому виборі для сесій. Зараз його вимкнено. Увімкніть у «Загальні → Агенти й голоси».";
+"Checked voices take part in Random Voice for Each Session, which is off. Turn it on in Agents." = "Позначені голоси беруть участь у випадковому виборі для сесій. Зараз його вимкнено. Увімкніть на вкладці «Агенти».";
 "No checked voice is ready, so each agent is read with its own voice." = "Жоден позначений голос не готовий, тому кожного агента читає його власний голос.";
 "Each agent session gets one of the checked voices and keeps it until it ends." = "Кожна сесія агента отримує один із позначених голосів і тримає його до завершення.";
 "Include %@ voices in random selection?" = "Брати голоси %@ у випадковий вибір?";
 "While Random Voice for Each Session is on, summaries of any agent, also of Pi with a local model, can be sent to %1$@ and use API credits. This covers every %1$@ voice you check." = "Коли ввімкнено випадковий голос для кожної сесії, висновки будь-якого агента, також Pi з локальною моделлю, можуть надсилатися до %1$@ й витрачати кредити API. Це стосується кожного голосу %1$@, який ви позначите.";
 "Read Summaries" = "Озвучувати висновки";
-"Back" = "Назад";
 "Check for Updates" = "Перевірити оновлення";
 "Check Again" = "Перевірити ще раз";
 "Run in Terminal" = "Відкрити в терміналі";

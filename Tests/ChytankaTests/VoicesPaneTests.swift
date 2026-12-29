@@ -66,7 +66,7 @@ final class VoicesPaneTests: XCTestCase {
     let rig = Rig(key: .missing)
     defer { rig.close() }
     let window = rig.delegate.settingsWindow
-    XCTAssertEqual(window.toolbar?.items.map(\.label), ["General", "Voices"])
+    XCTAssertEqual(window.toolbar?.items.map(\.label), ["General", "Voices", "Agents"])
     window.show(.voices)
     XCTAssertTrue(window.contentView === rig.pane)
     XCTAssertEqual(window.toolbar?.selectedItemIdentifier?.rawValue, "voices")
@@ -78,7 +78,9 @@ final class VoicesPaneTests: XCTestCase {
     try await rig.wait { rig.pane.groups[1].status == "Not configured" }
     XCTAssertFalse(try rig.row(ash).include.isEnabled || rig.row(ash).play.isEnabled)
     XCTAssertNotNil(rig.pane.setupButtons["OpenAI"])
-    window.show(.main)
+    XCTAssertEqual(rig.pane.allButtons["OpenAI"]?.title, "OpenAI - Not configured")
+    XCTAssertEqual(rig.pane.allButtons["OpenAI"]?.isEnabled, false)
+    window.show(.general)
     XCTAssertEqual(window.toolbar?.selectedItemIdentifier?.rawValue, "general")
   }
 
@@ -109,6 +111,34 @@ final class VoicesPaneTests: XCTestCase {
     XCTAssertTrue(local.allSatisfy { id in rig.delegate.settingsWindow.voice.itemArray.contains { $0.title == Speaker.ukrainianVoices().first { $0.identifier == id }.map(Speaker.title) } })
     rig.delegate.dropFromPool(.openAI)
     XCTAssertEqual(rig.delegate.pooledVoices, [])
+    XCTAssertEqual(rig.requests.all, [], "choosing sends nothing")
+  }
+
+  @MainActor
+  func testTheTitleOfAGroupChecksAllOfItsVoices() async throws {
+    let rig = Rig(key: .key("synthetic"))
+    defer { rig.close() }
+    rig.delegate.settingsWindow.show(.voices)
+    try await rig.wait { rig.delegate.keys.isReady }
+    let local = Speaker.ukrainianVoices().map(\.identifier), openAI = try XCTUnwrap(rig.pane.allButtons["OpenAI"])
+    openAI.performClick(nil)
+    XCTAssertEqual(rig.alerts, 1)
+    XCTAssertEqual(openAI.state, .off, "a declined choice does not stay visible")
+    XCTAssertEqual(rig.delegate.pooledVoices, local)
+    rig.delegate.confirmCloudPool = { _ in rig.alerts += 1; return true }
+    openAI.performClick(nil)
+    XCTAssertEqual(rig.alerts, 2, "asked once for the whole group")
+    XCTAssertEqual(openAI.state, .on)
+    XCTAssertEqual(rig.delegate.pooledVoices.count, local.count + OpenAIVoice.allCases.count)
+    try rig.row(ash).include.performClick(nil)
+    XCTAssertEqual(openAI.state, .mixed)
+    if !local.isEmpty {
+      let apple = try XCTUnwrap(rig.pane.allButtons["Apple"])
+      XCTAssertEqual(apple.state, .on)
+      apple.performClick(nil)
+      XCTAssertEqual(apple.state, .off)
+      XCTAssertFalse(rig.delegate.pooledVoices.contains { local.contains($0) })
+    }
     XCTAssertEqual(rig.requests.all, [], "choosing sends nothing")
   }
 

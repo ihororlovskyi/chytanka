@@ -148,7 +148,7 @@ final class SettingsMenuTests: XCTestCase {
     XCTAssertEqual(window.speed.numberOfTickMarks, 5)
     XCTAssertTrue(window.speed.allowsTickMarkValuesOnly)
     XCTAssertEqual(window.translation.state, .on)
-    for control in [window.enabled, window.voice, window.speed, window.translation, window.login, window.summaries] as [NSControl] {
+    for control in [window.enabled, window.voice, window.speed, window.translation, window.login] as [NSControl] {
       XCTAssertTrue(control.window === window)
     }
     for (index, speed) in ReadingSpeed.allCases.enumerated() {
@@ -244,15 +244,16 @@ final class SettingsMenuTests: XCTestCase {
       window.summaries.state = window.summaries.state == .on ? .off : .on
       _ = window.summaries.sendAction(window.summaries.action, to: window.summaries.target)
     }
-    XCTAssertTrue(window.agentsRow.isEnabled)
+    func enabled() -> [Bool] { [window.sessionVoices, claude.manage, claude.voice].map(\.isEnabled) }
+    XCTAssertEqual(enabled(), [true, true, true])
 
     // A summary is being read and another arrives: it waits, and Off drops it for good.
     delegate.readSummary(.claude, "Перший.")
     delegate.readSummary(.claude, "Другий.")
     XCTAssertEqual(queued, ["Перший."])
     flip()
-    XCTAssertFalse(speaker.isSpeaking || window.agentsRow.isEnabled)
-    XCTAssertFalse(window.agentsRow.button.isEnabled)
+    XCTAssertFalse(speaker.isSpeaking || claude.read.isEnabled)
+    XCTAssertEqual(enabled(), [false, false, false])
     delegate.readSummary(.claude, "Третій.")
     XCTAssertFalse(speaker.isSpeaking)
     XCTAssertEqual(saved(), before)
@@ -270,25 +271,22 @@ final class SettingsMenuTests: XCTestCase {
     flip()
     speaker.stop()
     XCTAssertEqual(queued, ["Перший.", "Вручну."])
-    XCTAssertTrue(window.agentsRow.isEnabled)
+    XCTAssertEqual(enabled(), [true, true, true])
     XCTAssertEqual(saved(), before)
 
-    // The second screen of the same window.
-    XCTAssertNil(window.back.window, "no back button on the first screen")
-    XCTAssertTrue(window.titlebarAccessoryViewControllers.isEmpty)
-    window.agentsRow.button.performClick(nil)
-    XCTAssertTrue(window.showsAgents && claude.voice.window === window)
-    XCTAssertTrue(window.back.window === window)
-    XCTAssertEqual(window.title, "Agent Summaries")
+    // The switch is on the tab of the agents, translation among the general settings.
+    XCTAssertTrue(window.translation.window === window && window.summaries.window == nil)
+    let tab = try XCTUnwrap(window.toolbar?.items.first { $0.label == "Agents" })
+    _ = NSApp.sendAction(try XCTUnwrap(tab.action), to: tab.target, from: tab)
+    XCTAssertEqual(window.page, .agents)
+    XCTAssertTrue(window.summaries.window === window && claude.voice.window === window)
     XCTAssertEqual(claude.read.state, .on)
     XCTAssertEqual(window.agents[.codex]?.voice.titleOfSelectedItem, "OpenAI · Sage (AI)")
     claude.read.isEnabled = true
     claude.read.performClick(nil)
     XCTAssertFalse(delegate.summaries[.claude])
     XCTAssertTrue(delegate.summaries.isEnabled)
-    window.back.performClick(nil)
-    XCTAssertFalse(window.showsAgents)
-    XCTAssertNil(window.back.window)
-    XCTAssertEqual(window.title, "Chytanka Settings")
+    window.show(.general)
+    XCTAssertNil(claude.voice.window)
   }
 }
