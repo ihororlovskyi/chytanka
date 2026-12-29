@@ -230,6 +230,12 @@ final class HolosVoicesTests: XCTestCase {
     defer { try? FileManager.default.removeItem(atPath: moved) }
     try FileManager.default.createSymbolicLink(atPath: moved, withDestinationPath: try package().model)
     XCTAssertEqual(HolosPaths(runtime: moved, model: moved, script: moved, fixedPresets: []).problem, .incompatible(moved))
+    // The same with a link in the middle of the path.
+    let deep = try package(), parent = moved + "-parent", name = "/" + URL(fileURLWithPath: deep.model).lastPathComponent
+    defer { try? FileManager.default.removeItem(atPath: parent) }
+    try FileManager.default.createSymbolicLink(atPath: parent, withDestinationPath: URL(fileURLWithPath: deep.model).deletingLastPathComponent().path)
+    XCTAssertEqual(HolosPaths(runtime: parent + name, model: parent + name, script: moved, fixedPresets: []).problem,
+                   .incompatible(parent + name))
     let broken = try package(presets: nil)
     XCTAssertEqual(broken.problem, .incompatible(broken.model + "/voices.npz"))
 

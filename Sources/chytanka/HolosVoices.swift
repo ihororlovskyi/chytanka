@@ -50,8 +50,7 @@ struct HolosPaths: Sendable, Equatable {
     let config = model + "/config.json", voices = model + "/voices.npz"
     for path in [python, runtime + "/stanza", config, model + "/model.safetensors", voices, script]
     where !FileManager.default.fileExists(atPath: path) { return .missing(path) }
-    // Real folders at these very paths: a link on the way could be pointed elsewhere after this check.
-    // Only /tmp and /var, links of macOS itself, are allowed for.
+    // Real folders at these very paths, apart from /tmp and /var, which macOS itself links to /private.
     for path in [runtime, model] where ![path, "/private" + path].contains(Self.real(path)) { return .incompatible(path) }
     // The package is code that this app starts, so nobody else may be able to change it.
     for path in [runtime, model] where !Self.isPrivate(path) { return .unsafe(path) }
@@ -72,17 +71,21 @@ struct HolosPaths: Sendable, Equatable {
   }
 
   /// Whether other users of this Mac are kept out: one closed folder protects every file inside,
-  /// whatever its own mode is, and nobody else can put another folder in the place of one on the way.
+  /// whatever its own mode is. Goes from the root down, so by the time a folder is looked at nobody
+  /// else can put another one, or a link, in its place.
   private static func isPrivate(_ path: String) -> Bool {
-    var url = URL(fileURLWithPath: real(path)), isClosed = false
-    while true {
-      var info = stat()
-      guard stat(url.path, &info) == 0, [getuid(), 0].contains(info.st_uid),
-            info.st_mode & 0o022 == 0 || info.st_mode & S_ISVTX != 0 else { return false }
-      if info.st_uid == getuid(), info.st_mode & 0o077 == 0 { isClosed = true }
-      if url.path == "/" { return isClosed }
-      url.deleteLastPathComponent()
+    var at = "", isClosed = false
+    for part in [""] + path.split(separator: "/").map(String.init) {
+      at += at == "/" ? part : "/" + part
+      var item = stat(), target = stat()
+      guard lstat(at, &item) == 0, stat(at, &target) == 0, [getuid(), 0].contains(item.st_uid),
+            // Only macOS itself has links on the way: /tmp and /var.
+            item.st_mode & S_IFMT != S_IFLNK || item.st_uid == 0,
+            [getuid(), 0].contains(target.st_uid), target.st_mode & 0o022 == 0 || target.st_mode & S_ISVTX != 0
+      else { return false }
+      if target.st_uid == getuid(), target.st_mode & 0o077 == 0 { isClosed = true }
     }
+    return isClosed
   }
 
   static func real(_ path: String) -> String {
