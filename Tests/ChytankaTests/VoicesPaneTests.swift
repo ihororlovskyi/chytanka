@@ -254,6 +254,25 @@ final class VoicesPaneTests: XCTestCase {
   }
 
   @MainActor
+  func testRemovingAKeyKeepsALocalSelectionThatIsStillBeingCopied() async throws {
+    let rig = Rig(key: .key("synthetic"))
+    defer { rig.close() }
+    try XCTSkipIf(Speaker.ukrainianVoices().isEmpty, "Requires a Ukrainian system voice")
+    TranslationPreference(in: rig.defaults).isEnabled = true
+    let (copied, copy) = AsyncStream<String>.makeStream()
+    let delegate = AppDelegate(speaker: rig.speaker, feedback: rig.delegate.feedback, settingsDefaults: rig.defaults,
+                               canReadSelection: { true }, selectedText: { for await text in copied { return text }; return nil },
+                               keys: rig.delegate.keys, geminiKeys: rig.delegate.geminiKeys)
+    delegate.bindReadingButton(nil)
+    let read = try XCTUnwrap(delegate.statusMenu.item(withTitle: "Read Selection"))
+    _ = NSApp.sendAction(try XCTUnwrap(read.action), to: read.target, from: read)
+    delegate.stopUsing(.openAI)
+    delegate.stopUsing(.gemini)
+    copy.yield("Готово.")
+    try await rig.wait { rig.spoken.count == 1 }
+  }
+
+  @MainActor
   func testAGeminiSelectionAsksForItsOwnKey() async throws {
     let rig = Rig(key: .key("synthetic"), gemini: .missing)
     defer { rig.close() }

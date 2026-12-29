@@ -1199,8 +1199,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
   /// Stops what needs the removed key, and nothing of the other provider.
   func stopUsing(_ provider: CloudProvider) {
-    let selection = voicePreference.cloudVoice?.provider == provider || provider == .openAI && translationPreference.isEnabled
-    if speaker.activeCloudVoice?.provider == provider || selectionInFlight && selection { stopReading() }
+    // A selection still being copied would be read by Lesya in place of the voice that is going away.
+    // One that turns out to need only the translation says itself that the key is missing.
+    let selection = selectionInFlight && voicePreference.cloudVoice?.provider == provider
+    if speaker.activeCloudVoice?.provider == provider || selection { stopReading() }
     // Without a sample the player of short messages holds the spoken Stop, which only OpenAI makes.
     if (sampleVoice.map { CloudVoice(identifier: $0)?.provider == provider } ?? (provider == .openAI)) {
       confirmation.cancel()
