@@ -29,9 +29,11 @@ final class VoicesPane: NSView {
 
   let hint = NSTextField(wrappingLabelWithString: "")
   private(set) var controls: [String: Controls] = [:]
+  /// The checkbox above a long group.
+  private(set) var allButtons: [String: NSButton] = [:]
   private(set) var setupButtons: [String: NSButton] = [:]
   private(set) var groups: [VoiceGroup] = []
-  var onInclude: ((String, Bool) -> Void)?
+  var onInclude: (([String], Bool) -> Void)?
   var onPlay: ((String) -> Void)?
   var onSetup: ((String) -> Void)?
 
@@ -82,7 +84,15 @@ final class VoicesPane: NSView {
       row.play.toolTip = action
       row.play.setAccessibilityLabel(voice.name + ", " + action)
     }
+    for group in groups {
+      guard let all = allButtons[group.title] else { continue }
+      let included = group.voices.filter(\.included).count
+      all.state = included == 0 ? .off : (included == group.voices.count ? .on : .mixed)
+      all.isEnabled = included > 0 || group.voices.contains(where: \.isReady)
+    }
   }
+
+  private static let longGroup = 9
 
   private static func layout(_ groups: [VoiceGroup]) -> [[String?]] {
     groups.map { [$0.title, $0.status, $0.note, $0.setup] + $0.voices.flatMap { [$0.identifier, $0.name] } }
@@ -90,6 +100,7 @@ final class VoicesPane: NSView {
 
   private func build() {
     controls = [:]
+    allButtons = [:]
     setupButtons = [:]
     let place = scroll.contentView.bounds.origin
     let content = SettingsWindow.screen(groups.map(section))
@@ -122,6 +133,14 @@ final class VoicesPane: NSView {
       controls[voice.identifier] = Controls(include: include, play: play)
       return SettingsWindow.row(include, play, height: 30)
     }
+    if group.voices.count >= Self.longGroup {
+      let all = NSButton(checkboxWithTitle: String(localized: "All Voices"), target: self, action: #selector(includeAll(_:)))
+      all.allowsMixedState = true
+      all.identifier = NSUserInterfaceItemIdentifier(group.title)
+      all.setAccessibilityLabel(group.title + ", " + all.title)
+      allButtons[group.title] = all
+      rows.insert(SettingsWindow.row(all, NSView(), height: 30), at: 0)
+    }
     if let note = group.note {
       let label = NSTextField(wrappingLabelWithString: note)
       label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
@@ -143,7 +162,14 @@ final class VoicesPane: NSView {
 
   @objc private func include(_ sender: NSButton) {
     guard let voice = sender.identifier?.rawValue else { return }
-    onInclude?(voice, sender.state == .on)
+    onInclude?([voice], sender.state == .on)
+  }
+
+  /// Checks the whole group, or clears it when all of it is checked.
+  @objc private func includeAll(_ sender: NSButton) {
+    guard let group = groups.first(where: { $0.title == sender.identifier?.rawValue }) else { return }
+    let include = group.voices.contains { !$0.included && $0.isReady }
+    onInclude?(group.voices.filter { $0.included != include && ($0.isReady || !include) }.map(\.identifier), include)
   }
 
   @objc private func play(_ sender: NSButton) {

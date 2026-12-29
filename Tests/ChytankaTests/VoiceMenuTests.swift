@@ -11,6 +11,7 @@ final class VoiceMenuTests: XCTestCase {
     let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
     let delegate = AppDelegate(settingsDefaults: defaults)
+    delegate.holos = HolosWorker(paths: HolosPaths(runtime: "/none", model: "/none", script: "/none"))
     let window = delegate.settingsWindow
     let popups = [window.voice] + SummaryAgent.allCases.compactMap { window.agents[$0]?.voice }
     XCTAssertEqual(popups.count, 4)
@@ -27,9 +28,7 @@ final class VoiceMenuTests: XCTestCase {
     delegate.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
     XCTAssertEqual(popups[3].titleOfSelectedItem, "Selected voice unavailable")
     XCTAssertEqual(popups[2].titleOfSelectedItem, "Use Default Voice")
-#if !CHYTANKA_HOLOS
     XCTAssertFalse(popups.contains { $0.itemTitles.contains { $0.contains("Speaker_") || $0.contains("Holos") } })
-#endif
   }
 
   @MainActor

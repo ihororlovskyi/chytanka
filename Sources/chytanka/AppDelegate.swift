@@ -82,9 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private let updater: Updater
   private let canReadSelection: @MainActor () -> Bool
   private let selectedText: @MainActor () async -> String?
-#if CHYTANKA_HOLOS
   var holos = HolosWorker()
-#endif
 
   init(speaker: Speaker? = nil, feedback: Speaker? = nil, updater: Updater? = nil,
        settingsDefaults: UserDefaults = .standard,
@@ -448,10 +446,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // Nothing was heard of a selection that still waits for its key, so there is nothing to confirm.
     if readingSummary != nil || isHeld || isBetweenSummaries || (waitingSelection != nil && !speaker.isSpeaking) { silence(); return }
     let active = isReading
-#if CHYTANKA_HOLOS
     // The confirmation would need another voice.
     if HolosVoice(identifier: voicePreference.identifier) != nil { silence(); return }
-#endif
     let voice = voicePreference.identifier
     let cloud = speaker.activeCloudVoice ?? (selectionInFlight ? voicePreference.cloudVoice : nil)
     silence()
@@ -504,9 +500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       dropWaiting("off")
       if readingSummary != nil { stopReason = "off" }
       silence()
-#if CHYTANKA_HOLOS
       holos.shutDown()
-#endif
     }
     // An open menu registers the shortcut when it closes.
     if statusItem != nil && !menuIsOpen { registerHotKey() }
@@ -606,13 +600,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     speaker.clearCompletion()
     let speed = ReadingSpeed.current(in: settingsDefaults)
     // A cloud voice without its key stays with the session, and Lesya reads for it as after any cloud failure.
-    let own = sessionVoices.isEnabled ? sessionVoices.voice(for: session, among: readyVoices, keeping: pooledVoices) : nil
-#if CHYTANKA_HOLOS
+    let own = sessionVoices.isEnabled ? sessionVoices.voice(for: session, among: readyVoices, keeps: keepsVoice) : nil
     if let voice = HolosVoice(identifier: own ?? voicePreference.effectiveIdentifier(for: agent)) {
       readHolos(text, voice: voice) { _ in log.error("Agent summary playback failed") }
       return
     }
-#endif
     let voice = own.map { id in OpenAIVoice(identifier: id).map { .cloud($0) } ?? .local(id) }
       ?? voicePreference.summaryVoice(for: agent, localVoices: { Speaker.ukrainianVoices().map(\.identifier) })
     switch voice {
@@ -721,20 +713,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   /// Every voice that reads on this Mac and costs nothing.
   var localVoices: [String] {
     var voices = Speaker.ukrainianVoices().map(\.identifier)
-#if CHYTANKA_HOLOS
-    if let paths = holos.paths, paths.missing == nil {
-      voices += (paths.personalVoices + paths.presetVoices).map(\.identifier)
-    }
-#endif
+    voices += holos.paths.voices.map(\.identifier)
     return voices
   }
 
   @objc private func toggleSessionVoices() {
     sessionVoices.isEnabled = settingsWindow.sessionVoices.state == .on
     checkCloudPoolKey()
-#if CHYTANKA_HOLOS
     freeUnusedHolos()
-#endif
     refreshSettings(settingsWindow)
   }
 
@@ -898,7 +884,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
   private func speakSelection(_ text: String) {
     let speed = ReadingSpeed.current(in: settingsDefaults)
-#if CHYTANKA_HOLOS
     // Stays on this Mac, so an English selection is not sent for translation either.
     if let voice = HolosVoice(identifier: voicePreference.identifier) {
       readRoute = "local HolosTTS, \(text.count) characters"
@@ -908,7 +893,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       }
       return
     }
-#endif
     let cloudVoice = voicePreference.cloudVoice
     let translate = SelectionLanguage.needsTranslation(text, enabled: translationPreference.isEnabled)
     readRoute = "\(translate ? "translated" : "original") \(cloudVoice?.rawValue ?? "local"), \(text.count) characters"
@@ -956,13 +940,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
   }
 
-#if CHYTANKA_HOLOS
   /// Frees the model once neither the shared voice nor any agent or session uses it.
   func freeUnusedHolos() {
     let inUse = sessionVoices.isEnabled && pooledVoices.contains { HolosVoice(identifier: $0) != nil } || ([nil] + SummaryAgent.allCases).contains {
       HolosVoice(identifier: voicePreference.effectiveIdentifier(for: $0)) != nil
     }
-    if !inUse && !speaker.isSpeaking { holos.shutDown() }
+    if !inUse && !speaker.isSpeaking && sampleVoice == nil { holos.shutDown() }
   }
 
   private func readHolos(_ text: String, voice: HolosVoice, onError: @escaping (Error) -> Void) {
@@ -972,6 +955,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   func showHolosError(_ error: Error) {
+    if let report { report(error); return }
     Self.afterThisJob {
       NSApp.activate(ignoringOtherApps: true)
       let alert = NSAlert()
@@ -981,7 +965,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
   }
 
-#endif
   private func logFirstAudio() {
     guard let start = readRequestedAt else { return }
     readRequestedAt = nil
@@ -1071,10 +1054,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       item.state = checked ? .on : .off
     }
     var isOther = cloud != nil
-#if CHYTANKA_HOLOS
-    let personal = holos.paths?.personalVoices ?? [], presets = holos.paths?.presetVoices ?? []
+    let isReady = holos.paths.problem == nil
+    let personal = isReady ? holos.paths.personalVoices : [], presets = isReady ? holos.paths.presetVoices : []
     isOther = isOther || (personal + presets).contains { $0.identifier == selected }
-#endif
+    // It is not replaced, so the list must not show Lesya as chosen.
+    let isGone = !isOther && HolosVoice(identifier: selected) != nil
     if agent != nil {
       add(String(localized: "Use Default Voice"), nil, checked: selected == nil)
       if selected != nil && local == nil && !isOther {
@@ -1082,22 +1066,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         missing.state = .on
       }
       menu.addItem(.separator())
+    } else if isGone {
+      let missing = menu.addItem(withTitle: String(localized: "Selected voice unavailable"), action: nil, keyEquivalent: "")
+      missing.state = .on
+      menu.addItem(.separator())
     }
-    let active = local ?? (agent == nil && !isOther ? voices.first : nil)
+    let active = local ?? (agent == nil && !isOther && !isGone ? voices.first : nil)
     for voice in voices {
       add(Speaker.title(of: voice), voice.identifier, checked: voice.identifier == active?.identifier)
     }
     if voices.isEmpty {
       menu.addItem(withTitle: String(localized: "No Ukrainian voice installed"), action: nil, keyEquivalent: "").isEnabled = false
     }
-#if CHYTANKA_HOLOS
-    for (title, group) in [("Holosy (лише на цьому Mac)", personal), ("HolosTTS (лише на цьому Mac)", presets)]
+    for (title, group) in [(String(localized: "Holosy (only on this Mac)"), personal), (String(localized: "HolosTTS (only on this Mac)"), presets)]
     where !group.isEmpty {
       menu.addItem(.separator())
       menu.addItem(.sectionHeader(title: title))
       for voice in group { add(voice.name, voice.identifier, checked: selected == voice.identifier) }
     }
-#endif
     menu.addItem(.separator())
     for voice in OpenAIVoice.allCases {
       add("OpenAI · \(voice.name) (AI)", voice.identifier, checked: cloud == voice)
@@ -1108,16 +1094,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // A declined choice must not stay visible in the pop-up button.
     defer { if settingsBuilt { refreshSettings(settingsWindow) } }
     guard let choice = sender.representedObject as? VoiceChoice else { return }
-#if CHYTANKA_HOLOS
-    if let voice = HolosVoice(identifier: choice.identifier), let missing = holos.missing(for: voice) {
-      showHolosError(HolosWorker.Failure.unavailable(missing))
+    if let voice = HolosVoice(identifier: choice.identifier), let problem = holos.paths.problem(for: voice) {
+      showHolosError(HolosWorker.Failure.unavailable(problem))
       return
     }
-#endif
     applyVoice(choice)
-#if CHYTANKA_HOLOS
     freeUnusedHolos()
-#endif
   }
 
   private func applyVoice(_ choice: VoiceChoice, upgrading: Bool = false) {

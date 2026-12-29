@@ -55,6 +55,21 @@ sentence: playback starts as soon as the first sentence is ready, while the
 next ones are prepared. **Stop** cancels the request or
 playback. Select Lesya to switch back, or remove the key from the voice list.
 
+## Optional HolosTTS voices
+
+Chytanka can read with HolosTTS voices that work on your Mac without the internet. They are not part of
+the app, and Chytanka downloads nothing. When a compatible package is already in
+`~/Library/Application Support/Chytanka`, its voices appear in the voice lists and under **Settings… → Voices**:
+
+- `holos` holds `config.json` (format `holos-mlx`, version 1), `model.safetensors` and `voices.npz`;
+- `holos-runtime` holds `.venv`, the Python that it uses and the `stanza` folder. All files must
+  be inside these two folders, and neither folder may be a link.
+
+Personal voices from Holosy on the same Mac appear too. Chytanka only reads these files. It starts the
+HolosTTS process when you choose one of its voices, and ends it after five quiet minutes. The process holds about
+1.2 GB of memory, for a moment up to 2.6 GB with long sentences, and has no access to the network, to other apps or to your other files.
+If HolosTTS fails, no other voice reads in its place. These voices join the random selection only when you check them.
+
 ## Optional translation from English
 
 **Settings… → Translate English Selections** is off by default. When you turn
@@ -140,7 +155,7 @@ Disconnect and reconnect an agent connected before v0.0.12, so that it reports t
 session. Without that its voice becomes free only when other sessions need it.
 
 **Settings… → Voices** lists all voices by provider. Check a voice to include it in the random
-selection and press the triangle to hear it. At first only local voices are checked. An OpenAI voice joins
+selection and press the triangle to hear it. At first only the Apple voices are checked. An OpenAI voice joins
 when you check it and confirm that summaries may be sent to OpenAI, and it is picked only while its key
 can be used. A voice you uncheck can still be chosen by hand. When no checked voice is ready, each agent is
 read with its own voice. A sample of an OpenAI voice sends one fixed sentence and uses API credits.

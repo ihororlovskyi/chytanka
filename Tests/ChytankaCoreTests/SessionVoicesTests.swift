@@ -53,10 +53,10 @@ final class SessionVoicesTests: XCTestCase {
 
   func testAVoiceThatIsNotReadyStaysWithItsSessionOnly() {
     XCTAssertEqual(voices.voice(for: "1", among: ["cloud"]), "cloud")
-    XCTAssertEqual(voices.voice(for: "1", among: ["a"], keeping: ["a", "cloud"]), "cloud")
-    XCTAssertEqual(voices.voice(for: "2", among: ["a"], keeping: ["a", "cloud"]), "a")
-    XCTAssertEqual(voices.voice(for: "1", among: ["a"], keeping: ["a"]), "a", "taken out of the pool")
-    XCTAssertNil(voices.voice(for: "3", among: [], keeping: ["cloud"]))
+    XCTAssertEqual(voices.voice(for: "1", among: ["a"], keeps: ["a", "cloud"].contains), "cloud")
+    XCTAssertEqual(voices.voice(for: "2", among: ["a"], keeps: ["a", "cloud"].contains), "a")
+    XCTAssertEqual(voices.voice(for: "1", among: ["a"], keeps: ["a"].contains), "a", "taken out of the pool")
+    XCTAssertNil(voices.voice(for: "3", among: [], keeps: ["cloud"].contains))
   }
 
   func testOldSessionsAreForgotten() {

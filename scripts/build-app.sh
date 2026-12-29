@@ -7,9 +7,6 @@
 #
 # --rc signs with one certificate, so that macOS keeps the permissions between candidates.
 # CHYTANKA_SIGN_IDENTITY takes another one, or - for an ad-hoc signature.
-#
-# --rc also builds the private HolosTTS listening test when CHYTANKA_HOLOS_MODEL and
-# CHYTANKA_HOLOS_RUNTIME are set. The published paths never do.
 set -e
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -18,7 +15,6 @@ cd "$PROJECT_ROOT"
 
 MODE=${1:-}
 RC=
-HOLOS=
 IDENTITY=-
 case "$MODE" in
   ""|--archive) ;;
@@ -29,7 +25,6 @@ case "$MODE" in
       echo "Commit or remove the changes first: a release candidate is built from a clean tree." >&2
       exit 1
     fi
-    HOLOS=${CHYTANKA_HOLOS_MODEL:-}
     # Ihor Orlovskyi Apps, self-signed: only its owner has the key.
     IDENTITY=${CHYTANKA_SIGN_IDENTITY:-6F1E8FF369386FA1119416700E2D41F0DDA487DF}
     if [ "$IDENTITY" != - ]; then
@@ -46,11 +41,6 @@ case "$MODE" in
 esac
 
 set -- -c release --arch arm64
-if [ -n "$HOLOS" ]; then
-  : "${CHYTANKA_HOLOS_RUNTIME:?Set CHYTANKA_HOLOS_RUNTIME too}"
-  # A separate scratch folder, so that no object file reaches a public build.
-  set -- "$@" --scratch-path "$PROJECT_ROOT/build/.rc-holos" -Xswiftc -DCHYTANKA_HOLOS
-fi
 swift build "$@"
 BIN_DIR=$(swift build "$@" --show-bin-path)
 
@@ -82,19 +72,10 @@ if COMMIT=$(git rev-parse --short=7 HEAD 2>/dev/null); then
 fi
 cp "$PROJECT_ROOT/Resources/cmudict.dict" "$APP/Contents/Resources/"
 cp "$PROJECT_ROOT/Resources/cmudict-LICENSE" "$APP/Contents/Resources/cmudict-LICENSE.txt"
-cp install.sh Resources/Status-*.svg Resources/agent-stop.py Resources/chytanka-pi.ts Resources/Chytanka.icns Resources/ChytankaSymbols.ttf "$APP/Contents/Resources/"
+cp install.sh Resources/Status-*.svg Resources/agent-stop.py Resources/chytanka-pi.ts Resources/Chytanka.icns Resources/ChytankaSymbols.ttf scripts/holos-worker.py "$APP/Contents/Resources/"
 cp -R "$PROJECT_ROOT/Resources/uk.lproj" "$APP/Contents/Resources/"
 if [ -n "$RC" ]; then
   plutil -replace AppPrerelease -string "rc$RC" "$PLIST"
-fi
-if [ -n "$HOLOS" ]; then
-  # Only the paths and the worker: models and presets stay where they are on this Mac.
-  plutil -replace HolosModel -string "$HOLOS" "$PLIST"
-  plutil -replace HolosRuntime -string "$CHYTANKA_HOLOS_RUNTIME" "$PLIST"
-  PRESETS=$("$CHYTANKA_HOLOS_RUNTIME/.venv/bin/python" -IBc 'import json, numpy, sys
-print(json.dumps([str(name) for name in numpy.load(sys.argv[1])["names"]]))' "$HOLOS/voices.npz")
-  plutil -replace HolosPresets -json "$PRESETS" "$PLIST"
-  cp scripts/holos-worker.py "$APP/Contents/Resources/"
 fi
 codesign --force --sign "$IDENTITY" "$APP"
 

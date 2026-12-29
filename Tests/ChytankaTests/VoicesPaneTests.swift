@@ -120,14 +120,14 @@ final class VoicesPaneTests: XCTestCase {
     rig.delegate.confirmCloudPool = { true }
     let window = rig.delegate.settingsWindow
     window.sessionVoices.performClick(nil)
-    for voice in local { rig.delegate.setPooled(voice, included: false) }
+    for voice in local { rig.delegate.setPooled([voice], included: false) }
     XCTAssertTrue(rig.pane.hint.stringValue.hasPrefix("No checked voice"))
     XCTAssertEqual(window.agents[.claude]?.voice.isEnabled, true)
     rig.delegate.readSummary(.claude, "Готово.", session: "1")
     XCTAssertEqual(rig.spoken, [local[0]])
     rig.speaker.stop()
 
-    rig.delegate.setPooled(ash, included: true)
+    rig.delegate.setPooled([ash], included: true)
     XCTAssertEqual(window.agents[.claude]?.voice.isEnabled, false)
     try await rig.wait { !rig.speaker.isSpeaking }
     rig.delegate.readSummary(.claude, "Готово.", session: "1")
