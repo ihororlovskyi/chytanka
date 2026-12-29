@@ -25,7 +25,9 @@ final class VoiceMenuTests: XCTestCase {
       XCTAssertEqual(popup.itemTitles.filter { $0.hasPrefix("Gemini") }, ["Gemini (AI)"])
       let categories = try XCTUnwrap(popup.item(withTitle: "Gemini (AI)")?.submenu).items
       XCTAssertEqual(categories.map(\.title), GeminiVoice.categories.map(\.name))
-      XCTAssertEqual(categories.flatMap { $0.submenu?.items ?? [] }.map(\.title), GeminiVoice.allCases.map(\.name))
+      let voices = categories.flatMap { $0.submenu?.items ?? [] }
+      XCTAssertEqual(voices.map(\.title), GeminiVoice.allCases.map(\.name))
+      XCTAssertTrue(voices.allSatisfy { $0.target === delegate && $0.action != nil })
     }
     XCTAssertEqual(popups[1].titleOfSelectedItem, "Use Default Voice")
     // The chosen Gemini voice is also in the list itself, so that the closed button names it.

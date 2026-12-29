@@ -170,7 +170,7 @@ Disconnect and reconnect an agent connected before v0.0.12, so that it reports t
 session. Without that its voice becomes free only when other sessions need it.
 
 **Settings… → Voices** lists all voices by provider. Check a voice to include it in the random
-selection, or check the title of a provider or a category to include all its voices. Press the triangle to hear a voice. At first only the Apple voices are checked. A voice of OpenAI or Gemini
+selection, or check the title of a provider or a category to include all its voices. Press the triangle at the right of a voice to hear it. At first only the Apple voices are checked. A voice of OpenAI or Gemini
 joins when you check it and confirm that summaries may be sent to that provider, and it is picked only while its
 key can be used. A voice you uncheck can still be chosen by hand. When no checked voice is ready, each agent is
 read with its own voice. A sample of an OpenAI or Gemini voice sends one fixed sentence and uses API credits.
