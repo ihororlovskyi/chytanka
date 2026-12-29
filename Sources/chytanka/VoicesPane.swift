@@ -169,7 +169,7 @@ final class VoicesPane: NSView {
   @objc private func includeAll(_ sender: NSButton) {
     guard let group = groups.first(where: { $0.title == sender.identifier?.rawValue }) else { return }
     let include = group.voices.contains { !$0.included && $0.isReady }
-    onInclude?(group.voices.filter { $0.included != include }.map(\.identifier), include)
+    onInclude?(group.voices.filter { $0.included != include && ($0.isReady || !include) }.map(\.identifier), include)
   }
 
   @objc private func play(_ sender: NSButton) {

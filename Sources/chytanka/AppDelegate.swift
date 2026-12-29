@@ -945,7 +945,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     let inUse = sessionVoices.isEnabled && pooledVoices.contains { HolosVoice(identifier: $0) != nil } || ([nil] + SummaryAgent.allCases).contains {
       HolosVoice(identifier: voicePreference.effectiveIdentifier(for: $0)) != nil
     }
-    if !inUse && !speaker.isSpeaking { holos.shutDown() }
+    if !inUse && !speaker.isSpeaking && sampleVoice == nil { holos.shutDown() }
   }
 
   private func readHolos(_ text: String, voice: HolosVoice, onError: @escaping (Error) -> Void) {

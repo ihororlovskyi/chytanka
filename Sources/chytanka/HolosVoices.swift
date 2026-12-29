@@ -51,7 +51,9 @@ struct HolosPaths: Sendable, Equatable {
     for path in [python, runtime + "/stanza", config, model + "/model.safetensors", voices, script]
     where !FileManager.default.fileExists(atPath: path) { return .missing(path) }
     // The package is code that this app starts, so nobody else may be able to change it.
-    for path in [runtime, model, python] where !Self.isPrivate(path) { return .unsafe(path) }
+    for path in [runtime, model] where !Self.isPrivate(path) { return .unsafe(path) }
+    // Its own Python, not a link to one of the system or Homebrew: the process may read nothing outside.
+    guard Self.real(python).hasPrefix(Self.real(runtime) + "/") else { return .incompatible(python) }
     guard let data = FileManager.default.contents(atPath: config),
           let format = try? JSONDecoder().decode(Format.self, from: data),
           format.format == "holos-mlx", format.format_version == 1 else { return .incompatible(config) }
@@ -135,7 +137,7 @@ enum HolosPresets {
       guard start <= bytes.count else { return nil }
       // NumPy always writes the 64-bit form: the real sizes are in the extra field.
       if size == 0xffff_ffff {
-        guard number(at + 30 + name, 2) == 1, let long = number(at + 30 + name + 12, 8) else { return nil }
+        guard extra >= 20, number(at + 30 + name, 2) == 1, let long = number(at + 30 + name + 12, 8) else { return nil }
         size = long
       }
       guard method == 0, size <= bytes.count - start else { return nil }
@@ -274,14 +276,14 @@ final class HolosWorker: @unchecked Sendable {
 
   /// macOS lets a child process use the permissions of its parent. Without the system services of the
   /// session it has no Accessibility: it cannot read other apps or press keys. It also has no network,
-  /// starts no other program and sees nothing of the home folder but its own files.
+  /// starts no other program and reads only macOS and the package: a link that leads out of it does not open.
   @Sendable static func sandboxed(_ paths: HolosPaths) -> Command {
     let real = HolosPaths.real
     let values = [
       "PYTHON": paths.python, "PYTHON_REAL": real(paths.python), "SCRIPT": real(paths.script),
       "RUNTIME": real(paths.runtime), "MODEL": real(paths.model), "LIBRARY": real(paths.library),
       "LIBRARY_WAL": real(paths.library) + "-wal", "LIBRARY_SHM": real(paths.library) + "-shm",
-      "HOME": real(NSHomeDirectory()), "SCRATCH": scratch, "CACHE": shaderCache,
+      "SCRATCH": scratch, "CACHE": shaderCache,
     ]
     let profile = """
       (version 1)(allow default)(deny network*)
@@ -293,8 +295,11 @@ final class HolosWorker: @unchecked Sendable {
       (allow process-exec* (literal (param "PYTHON")) (literal (param "PYTHON_REAL")))
       (deny file-write*)
       (allow file-write* (literal "/dev/null") (subpath (param "SCRATCH")) (subpath (param "CACHE")))
-      (deny file-read-data (subpath (param "HOME")))
-      (allow file-read-data (subpath (param "RUNTIME")) (subpath (param "MODEL")) (literal (param "SCRIPT"))
+      (deny file-read-data)
+      (allow file-read-data (literal "/") (subpath "/System") (subpath "/usr/lib") (subpath "/usr/share")
+        (subpath "/Library/Apple") (subpath "/private/var/db") (subpath "/private/etc") (subpath "/dev")
+        (literal "/usr/bin/sandbox-exec") (subpath (param "SCRATCH")) (subpath (param "CACHE"))
+        (subpath (param "RUNTIME")) (subpath (param "MODEL")) (literal (param "SCRIPT"))
         (literal (param "LIBRARY")) (literal (param "LIBRARY_WAL")) (literal (param "LIBRARY_SHM")))
       """
     return ("/usr/bin/sandbox-exec", values.sorted { $0.key < $1.key }.flatMap { ["-D", $0.key + "=" + $0.value] }

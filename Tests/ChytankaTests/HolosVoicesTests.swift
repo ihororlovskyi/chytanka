@@ -217,6 +217,11 @@ final class HolosVoicesTests: XCTestCase {
     XCTAssertEqual(old.problem, .incompatible(old.model + "/config.json"))
     shown = try group(old)
     XCTAssertEqual(shown.status, "Not ready")
+    // A usual venv links to a Python elsewhere, which the process may not read.
+    let linked = try package()
+    try FileManager.default.removeItem(atPath: linked.python)
+    try FileManager.default.createSymbolicLink(atPath: linked.python, withDestinationPath: "/usr/bin/python3")
+    XCTAssertEqual(linked.problem, .incompatible(linked.python))
     let broken = try package(presets: nil)
     XCTAssertEqual(broken.problem, .incompatible(broken.model + "/voices.npz"))
 
@@ -311,6 +316,11 @@ final class HolosVoicesTests: XCTestCase {
   /// The sandbox itself, with the system Python in place of the package.
   func testProcessHasNoAccessibilityNetworkOrHomeFolder() async throws {
     var paths = try paths()
+    // As a file that another user could change, and a link to it like one inside a package.
+    let outside = "/tmp/" + UUID().uuidString, link = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+    try Data("x".utf8).write(to: URL(fileURLWithPath: outside))
+    try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: outside)
+    defer { for path in [outside, link] { try? FileManager.default.removeItem(atPath: path) } }
     let script = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".py")
     defer { try? FileManager.default.removeItem(at: script) }
     try Data("""
@@ -324,7 +334,8 @@ final class HolosVoicesTests: XCTestCase {
       home = os.environ["HOME"]
       print(services.AXIsProcessTrusted(), denied(lambda: socket.create_connection(("127.0.0.1", 9), 1)),
             denied(lambda: open(home + "/.zshrc").read()) or not os.path.exists(home + "/.zshrc"),
-            denied(lambda: open(home + "/chytanka-sandbox-test", "w")), denied(lambda: subprocess.run(["/bin/echo"])))
+            denied(lambda: open(home + "/chytanka-sandbox-test", "w")), denied(lambda: subprocess.run(["/bin/echo"])),
+            denied(lambda: open("\(outside)").read()), denied(lambda: open("\(link)").read()))
       """.utf8).write(to: script)
     paths = HolosPaths(runtime: paths.runtime, model: paths.model, script: script.path)
     let command = HolosWorker.sandboxed(paths), process = Process(), output = Pipe()
@@ -333,7 +344,7 @@ final class HolosVoicesTests: XCTestCase {
     process.standardOutput = output
     try process.run()
     let result = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    XCTAssertEqual(result.trimmingCharacters(in: .whitespacesAndNewlines), "False True True True True")
+    XCTAssertEqual(result.trimmingCharacters(in: .whitespacesAndNewlines), "False True True True True True True")
   }
 
   func testHungProcessIsEndedSoTheNextReadingCanStart() async throws {
