@@ -72,7 +72,7 @@ final class VoicesPaneTests: XCTestCase {
     XCTAssertEqual(window.toolbar?.selectedItemIdentifier?.rawValue, "voices")
     XCTAssertEqual(rig.pane.groups.map(\.title).prefix(2), ["Apple", "OpenAI"])
     XCTAssertEqual(rig.pane.groups[2].title, "Gemini")
-    XCTAssertEqual(rig.pane.groups[2].voices.map(\.name), ["Fola", "Koda"])
+    XCTAssertEqual(rig.pane.groups[2].voices.map(\.name), GeminiVoice.allCases.map(\.name))
     XCTAssertEqual(rig.pane.groups[0].voices.map(\.identifier), Speaker.ukrainianVoices().map(\.identifier))
     XCTAssertEqual(rig.pane.groups[1].voices.map(\.name), ["Marin", "Cedar", "Coral", "Sage", "Ash"])
     try await rig.wait { rig.pane.groups[1].status == "Not configured" }
@@ -139,6 +139,36 @@ final class VoicesPaneTests: XCTestCase {
       XCTAssertEqual(apple.state, .off)
       XCTAssertFalse(rig.delegate.pooledVoices.contains { local.contains($0) })
     }
+    XCTAssertEqual(rig.requests.all, [], "choosing sends nothing")
+  }
+
+  @MainActor
+  func testGeminiVoicesAreFoldedByCategory() async throws {
+    let rig = Rig(key: .missing, gemini: .key("synthetic"))
+    defer { rig.close() }
+    rig.delegate.confirmCloudPool = { _ in rig.alerts += 1; return true }
+    rig.delegate.settingsWindow.show(.voices)
+    try await rig.wait { rig.delegate.geminiKeys.isReady && rig.pane.groups[2].status == nil }
+    XCTAssertEqual(Set(rig.pane.foldButtons.keys), Set(GeminiVoice.categories.map(\.name)))
+    let bodi = GeminiVoice.voice("Bodi").identifier
+    XCTAssertTrue(try rig.row(bodi).include.isHiddenOrHasHiddenAncestor)
+    try XCTUnwrap(rig.pane.foldButtons["Tutor"]).performClick(nil)
+    XCTAssertFalse(try rig.row(bodi).include.isHiddenOrHasHiddenAncestor)
+    XCTAssertTrue(try rig.row(GeminiVoice.fola.identifier).include.isHiddenOrHasHiddenAncestor, "only the opened one")
+
+    let tutor = try XCTUnwrap(rig.pane.allButtons["Tutor"]), gemini = try XCTUnwrap(rig.pane.allButtons["Gemini"])
+    let before = rig.delegate.pooledVoices.count
+    tutor.performClick(nil)
+    try XCTUnwrap(rig.pane.allButtons["Podcast"]).performClick(nil)
+    XCTAssertEqual(rig.alerts, 1, "asked once for the provider")
+    XCTAssertEqual(rig.delegate.pooledVoices.count, before + 7 + 6)
+    XCTAssertEqual([tutor.state, gemini.state], [.on, .mixed])
+    try rig.row(bodi).include.performClick(nil)
+    XCTAssertEqual(tutor.state, .mixed)
+    // The list is built again when the state of the key changes.
+    rig.delegate.geminiKeys.replace(with: nil)
+    XCTAssertFalse(tutor === rig.pane.allButtons["Tutor"])
+    XCTAssertFalse(try rig.row(bodi).include.isHiddenOrHasHiddenAncestor, "an open category stays open")
     XCTAssertEqual(rig.requests.all, [], "choosing sends nothing")
   }
 

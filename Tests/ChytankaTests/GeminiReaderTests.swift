@@ -3,6 +3,11 @@ import Foundation
 import XCTest
 @testable import chytanka
 
+extension GeminiVoice {
+  static let fola = voice("Fola"), koda = voice("Koda")
+  static func voice(_ name: String) -> GeminiVoice { allCases.first { $0.name == name }! }
+}
+
 /// The request to Gemini against a stand-in inside the process. Nothing goes to the network.
 final class GeminiReaderTests: XCTestCase {
   private final class Server: URLProtocol {

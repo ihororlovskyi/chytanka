@@ -1084,7 +1084,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     else { selected = voicePreference.identifier }
     let local = voices.first { $0.identifier == selected }
     let cloud = CloudVoice(identifier: selected)
-    func add(_ title: String, _ id: String?, checked: Bool) {
+    func add(_ title: String, _ id: String?, checked: Bool, to menu: NSMenu = menu) {
       let item = menu.addItem(withTitle: title, action: #selector(selectVoice(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = VoiceChoice(agent: agent, identifier: id)
@@ -1122,9 +1122,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       for voice in group { add(voice.name, voice.identifier, checked: selected == voice.identifier) }
     }
     menu.addItem(.separator())
-    for voice in CloudVoice.allCases {
+    // Gemini has too many voices for one list, so only the chosen one is in it, and a pop-up button can show it.
+    for voice in CloudVoice.allCases where voice.category == nil || voice == cloud {
       add("\(voice.provider.name) · \(voice.name) (AI)", voice.identifier, checked: cloud == voice)
     }
+    let gemini = NSMenu()
+    for category in GeminiVoice.categories {
+      let submenu = NSMenu()
+      for voice in category.voices { add(voice.name, voice.identifier, checked: cloud == .gemini(voice), to: submenu) }
+      gemini.addItem(withTitle: category.name, action: nil, keyEquivalent: "").submenu = submenu
+    }
+    menu.addItem(withTitle: "\(CloudProvider.gemini.name) (AI)", action: nil, keyEquivalent: "").submenu = gemini
   }
 
   @objc private func selectVoice(_ sender: NSMenuItem) {
