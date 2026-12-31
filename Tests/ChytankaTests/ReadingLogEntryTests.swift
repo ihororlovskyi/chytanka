@@ -36,8 +36,7 @@ final class ReadingLogEntryTests: XCTestCase {
     try await wait(1)
     app.summaries.isEnabled = true
     app.summaries[.claude] = true
-    app.identify("hash", try XCTUnwrap(AgentSession(id: "a-1", folder: "/tmp")))
-    app.readSummary(.claude, "Висновок.", session: "hash")
+    app.readSummary(.claude, "Висновок.", session: "hash", resume: "cd '/tmp' && claude --resume a-1")
     try await wait(2)
     speaker.stop()
     XCTAssertEqual(spoken, ["Виділене.", "Висновок."])
@@ -72,6 +71,7 @@ final class ReadingLogEntryTests: XCTestCase {
     try log.append(source: "Claude Code", voice: "Lesya", characters: 1_234, resume: command)
     try log.append(source: "Selection", voice: "Lesya", characters: 7)
     app.refreshSettings(window)
+    XCTAssertEqual(["Pi (cloud failed)", "Pi (other)", "Pi"].map(LogPane.title(ofSource:)), ["Pi (cloud failed)", "Pi (other)", "Pi"])
     XCTAssertTrue(pane.empty.isHidden && pane.clear.isEnabled && pane.showFile.isEnabled)
     XCTAssertEqual(pane.table.numberOfRows, 2)
     func view(_ column: Int, _ row: Int) -> NSView? { pane.table.view(atColumn: column, row: row, makeIfNecessary: true) }

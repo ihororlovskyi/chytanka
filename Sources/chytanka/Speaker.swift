@@ -251,6 +251,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       try await withCheckedThrowingContinuation { continuation in
         playbackFinished = continuation
         currentUtterance = utterance
+        hasSounded = true
         enqueue(synthesizer, utterance)
       }
     case .audio(let data):

@@ -105,6 +105,10 @@
 "Characters" = "Символи";
 "Selection" = "Виділене";
 "Selection, translated by OpenAI" = "Виділене, переклад OpenAI";
+"no key" = "немає ключа";
+"no access to the key" = "немає доступу до ключа";
+"cloud too slow" = "хмара не встигла відповісти";
+"cloud failed" = "збій хмари";
 "No readings yet" = "Ще нічого не прочитано";
 "The text of a reading is never written here. The log stays on this Mac." = "Прочитаний текст сюди не записується. Журнал зберігається лише на цьому Mac.";
 "Copy Resume Command" = "Скопіювати команду продовження сесії";

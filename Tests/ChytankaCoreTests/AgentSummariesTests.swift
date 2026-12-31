@@ -66,13 +66,14 @@ final class AgentSummariesTests: XCTestCase {
     var spoken: [String] = []
     var unread: [SummaryAgent] = []
     var sessions: [String] = [], ended: [String] = []
-    var identified: [String: AgentSession] = [:]
-    try summaries.listen(home: home, unread: { unread.append($0) }, ended: { ended.append($0) }, identified: { identified[$0] = $1 }, play: { _, text, session in
+    var identified: [AgentSession?] = []
+    try summaries.listen(home: home, unread: { unread.append($0) }, ended: { ended.append($0) }, play: { _, text, session, real in
       sessions.append(session)
+      identified.append(real)
       spoken.append((voice.cloudVoice?.name.lowercased() ?? "local") + "/" + text)
     })
     let other = AgentSummaries(defaults: defaults)
-    XCTAssertThrowsError(try other.listen(home: home) { _, _, _ in XCTFail() })
+    XCTAssertThrowsError(try other.listen(home: home) { _, _, _, _ in XCTFail() })
     XCTAssertFalse(summaries[.claude])
     XCTAssertFalse(summaries.isEnabled)
     summaries.isEnabled = true
@@ -189,8 +190,8 @@ final class AgentSummariesTests: XCTestCase {
     XCTAssertEqual(spoken.count, count + 2)
     XCTAssertEqual(Set(sessions).count, 2)
     XCTAssertTrue(sessions.allSatisfy { $0.count == 16 })
-    // The real session arrives under the same hash, with the command that opens it again.
-    let another = try XCTUnwrap(identified[XCTUnwrap(sessions.last)])
+    // The real session comes with the summary, with the command that opens it again.
+    let another = try XCTUnwrap(XCTUnwrap(identified.last))
     XCTAssertEqual(another, AgentSession(id: "another", folder: "/tmp/It's here"))
     XCTAssertEqual(another.resumeCommand(for: .codex), #"cd '/tmp/It'\''s here' && codex resume another"#)
     // The end of a session carries the same hash, also while reading is off, and plays nothing.
@@ -203,6 +204,45 @@ final class AgentSummariesTests: XCTestCase {
     XCTAssertEqual(ended, Array(repeating: try XCTUnwrap(sessions.last), count: 4))
     XCTAssertEqual(spoken.count, count + 2)
     XCTAssertTrue(summaries[.codex] && !summaries[.claude])
+  }
+
+  /// Two summaries of one session from different folders can mix their datagrams on the way.
+  @MainActor
+  func testMixedSummariesOfOneSessionKeepTheirFolders() async throws {
+    let id = UUID().uuidString
+    let home = URL(fileURLWithPath: "/tmp").appendingPathComponent(id)
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+    defer { defaults.removePersistentDomain(forName: id) }
+    let summaries = AgentSummaries(defaults: defaults)
+    summaries.isEnabled = true
+    summaries[.codex] = true
+    var read: [String: String?] = [:]
+    try summaries.listen(home: home) { _, text, _, session in read[text] = .some(session?.folder) }
+    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/agent-stop.py")
+    let mix = """
+    import importlib.util, socket, sys
+    spec = importlib.util.spec_from_file_location("hook", sys.argv[1])
+    hook = importlib.util.module_from_spec(spec); spec.loader.exec_module(hook)
+    sent, send = [], hook.send
+    hook.send = lambda client, data, target: sent.append(data)
+    for name in ("a", "b"):
+      hook.deliver({"hook_event_name": "Stop", "session_id": "s", "turn_id": name, "cwd": "/tmp/" + name,
+                    "last_assistant_message": "\u{2646} " + name}, "codex")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+      for index in (0, 2, 1, 3): send(client, sent[index], str(hook.endpoint()))
+    """
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    process.arguments = ["-I", "-B", "-c", mix, script.path]
+    process.environment = ["HOME": home.path]
+    try process.run()
+    while process.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(process.terminationStatus, 0)
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(read, ["a": "/tmp/a", "b": "/tmp/b"])
   }
 
   @MainActor

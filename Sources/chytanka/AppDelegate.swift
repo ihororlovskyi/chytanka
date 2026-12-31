@@ -15,8 +15,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   var sampleVoice: String?
   /// Sessions that ended while their summaries still wait. Their voices are freed after that.
   private var endedSessions: Set<String> = []
-  /// The real sessions behind the hashes, for the commands in the reading log.
-  private var agentSessions: [String: AgentSession] = [:]
   /// Set at launch, so that a test never writes to the log of the user.
   var readingLog: ReadingLog?
   /// Tests answer here instead of in a dialog.
@@ -58,8 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private var stopReason: String?
   /// Why the summary being read got the local voice instead of the cloud one.
   private var localReason: String?
-  /// A summary of a cloud voice, logged once at its end: only then is it known which voices read it.
-  private var unlogged: (text: String, voice: String, resume: String?, start: Date)?
+  /// A reading of generated speech, logged once at its end: only then is it known whether it sounded and in which voices.
+  private var unlogged: (text: String, source: String, voice: String, resume: String?, start: Date)?
   /// A selection that waits for the key of a cloud provider, outside the player, so summaries go on.
   private var waitingSelection: (text: String, id: Int, hasKey: Bool)? {
     // Stop, the icon and the Escape monitor follow every way in and out of the wait.
@@ -197,10 +195,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         self?.note("summary \(agent.argument) not read: its label must appear once and start the last paragraph")
       }, ended: { [weak self] session in
         self?.endSession(session)
-      }, identified: { [weak self] hash, session in
-        self?.identify(hash, session)
-      }, play: { [weak self] agent, text, session in
-        self?.readSummary(agent, text, session: session)
+      }, play: { [weak self] agent, text, hash, session in
+        self?.readSummary(agent, text, session: hash, resume: session?.resumeCommand(for: agent))
       })
       summaryAvailable = true
     } catch {
@@ -520,7 +516,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   func applicationWillTerminate(_ notification: Notification) { speaker.stop() }
 
   private func playbackChanged() {
-    if !speaker.isSpeaking { endSummary() }
+    if !speaker.isSpeaking {
+      logReading()
+      endSummary()
+    }
     if sampleVoice != nil, !feedback.isSpeaking {
       sampleVoice = nil
       refreshVoicesPane(settingsWindow)
@@ -573,17 +572,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   /// Every accepted summary is read once, in arrival order, one after another.
-  func readSummary(_ agent: SummaryAgent, _ text: String, session: String = "") {
+  func readSummary(_ agent: SummaryAgent, _ text: String, session: String = "", resume: String? = nil) {
     guard summaries.isReading(agent) else { return }
     summaryCount += 1
     // A session can be resumed under the same id.
     endedSessions.remove(session)
-    // Taken now: the next summary of the session can come from another folder while this one waits.
-    waitingSummaries.append((agent, summaryCount, text, session, agentSessions[session]?.resumeCommand(for: agent)))
+    waitingSummaries.append((agent, summaryCount, text, session, resume))
     playNextSummary()
   }
-
-  func identify(_ hash: String, _ session: AgentSession) { agentSessions[hash] = session }
 
   func endSession(_ session: String) {
     endedSessions.insert(session)
@@ -593,7 +589,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private func freeEndedSessions() {
     for session in endedSessions where !waitingSummaries.contains(where: { $0.session == session }) {
       sessionVoices.end(session)
-      agentSessions[session] = nil
       endedSessions.remove(session)
     }
   }
@@ -647,21 +642,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // A cloud voice without its key stays with the session, and Lesya reads for it as after any cloud failure.
     let own = sessionVoices.isEnabled ? sessionVoices.voice(for: session, among: readyVoices, keeps: keepsVoice) : nil
     if let voice = HolosVoice(identifier: own ?? voicePreference.effectiveIdentifier(for: agent)) {
-      record(text, source: agent.name, voice: voice.identifier, resume: resume)
       readHolos(text, voice: voice) { _ in log.error("Agent summary playback failed") }
+      recordAtEnd(text, source: agent.name, voice: voice.identifier, resume: resume)
       return
     }
     let voice = own.map { id in CloudVoice(identifier: id).map { .cloud($0) } ?? .local(id) }
       ?? voicePreference.summaryVoice(for: agent, localVoices: { Speaker.ukrainianVoices().map(\.identifier) })
     switch voice {
     case .cloud(let cloud):
-      unlogged = (text, Self.voiceTitle(cloud.identifier), resume, Date())
       // Gemini limits requests per minute, and several agents can finish at once: one summary, one request.
       let sentences = cloud.provider == .gemini ? Self.whole(text) : SentenceSplitter.stream(text)
       speaker.read(sentences, voice: .cloud(cloud), speed: speed, summary: true,
                    recover: { [weak self] error in self?.readLocally(agent, number, text, after: error) ?? false }) { _ in
         log.error("Agent summary playback failed")
       }
+      recordAtEnd(text, source: agent.name, voice: cloud.identifier, resume: resume)
     case .local(let identifier):
       record(text, source: agent.name, voice: identifier, resume: resume)
       speaker.speak(text, voiceIdentifier: identifier, speed: speed)
@@ -691,17 +686,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     default: reason = "cloud failed"
     }
     let heard = speaker.hasSounded
+    var entry = unlogged
     // Restarting the player reports an end that is not the end of this summary.
     readingSummary = nil
+    unlogged = nil
     speaker.speak(rest, voiceIdentifier: nil, speed: ReadingSpeed.current(in: settingsDefaults))
     readingSummary = agent
     guard speaker.isSpeaking else {
+      if heard { unlogged = entry }
+      logReading()
       endSummary()
       return false
     }
     localReason = reason
-    let local = Self.voiceTitle(nil), cloud = unlogged?.voice
-    unlogged?.voice = heard ? [cloud, local].compactMap { $0 }.joined(separator: ", ") : local
+    let local = Self.voiceTitle(nil)
+    entry?.source = "\(agent.name) (\(reason))"
+    if heard { entry?.voice += ", " + local } else { entry?.voice = local }
+    unlogged = entry
     // Paused while the request was on its way: the local reading waits too.
     if pauseRequested { speaker.pause() }
     return true
@@ -720,6 +721,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     record(text, source: source, voiceTitle: Self.voiceTitle(voice), resume: resume)
   }
 
+  /// Called right after the reading starts: the start first reports the end of the previous one.
+  private func recordAtEnd(_ text: String, source: String, voice: String?, resume: String? = nil) {
+    unlogged = (text, source, Self.voiceTitle(voice), resume, Date())
+  }
+
+  /// A reading stopped before its first sound leaves no line.
+  private func logReading() {
+    guard let entry = unlogged else { return }
+    unlogged = nil
+    guard speaker.hasSounded || localReason != nil else { return }
+    record(entry.text, source: entry.source, voiceTitle: entry.voice, resume: entry.resume, at: entry.start)
+  }
+
   private func record(_ text: String, source: String, voiceTitle: String, resume: String?, at date: Date = Date()) {
     do { try readingLog?.append(source: source, voice: voiceTitle, characters: text.count, resume: resume, at: date) }
     catch { log.error("reading log: \(error.localizedDescription, privacy: .public)") }
@@ -734,11 +748,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     defer { stopReason = nil }
     guard let agent = readingSummary else { return }
     readingSummary = nil
-    if let entry = unlogged {
-      unlogged = nil
-      record(entry.text, source: agent.name + (localReason.map { " (\($0))" } ?? ""), voiceTitle: entry.voice,
-             resume: entry.resume, at: entry.start)
-    }
     let outcome = stopReason ?? (speaker.completed ? "finished" : "failed")
     note(Self.line(agent, readingNumber, "end " + outcome + (localReason.map { " (local voice: \($0))" } ?? "")))
     localReason = nil
@@ -973,11 +982,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // Stays on this Mac, so an English selection is not sent for translation either.
     if let voice = HolosVoice(identifier: voicePreference.identifier) {
       readRoute = "local HolosTTS, \(text.count) characters"
-      record(text, source: "Selection", voice: voice.identifier)
       readHolos(text, voice: voice) { [weak self] error in
         self?.readRequestedAt = nil
         self?.showHolosError(error)
       }
+      recordAtEnd(text, source: "Selection", voice: voice.identifier)
       return
     }
     let cloudVoice = voicePreference.cloudVoice
@@ -1002,13 +1011,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       askForKey(of: provider, text, interactive: cloudVoice?.provider == provider)
       return
     }
-    record(text, source: translate ? "Selection, translated by OpenAI" : "Selection", voice: voicePreference.identifier)
     let sentences = translate ? OpenAIReader.translation(of: text) : SentenceSplitter.stream(text)
     let voice: Speaker.Voice = cloudVoice.map { .cloud($0) } ?? .local(identifier: voicePreference.identifier)
     speaker.read(sentences, voice: voice, speed: speed) { [weak self] error in
       self?.readRequestedAt = nil
       self?.showCloudError(error)
     }
+    recordAtEnd(text, source: translate ? "Selection, translated by OpenAI" : "Selection", voice: voicePreference.identifier)
   }
 
   private func askForKey(of provider: CloudProvider, _ text: String, interactive: Bool) {

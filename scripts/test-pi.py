@@ -70,8 +70,8 @@ def smoke(home, server, listener):
                 elif len(data) == 9:
                     pass  # The end of the session.
                 elif data[0] == 0x83:
-                    # The session for the reading log: its hash, id and folder.
-                    assert Path(data[9:].split(b"\0")[1].decode()).samefile(home), data
+                    # The session for the reading log: the key of the summary, the id and the folder.
+                    assert Path(data[33:].split(b"\0")[1].decode()).samefile(home), data
                 else:
                     messages.append((data[0], data[33:].decode()))
 

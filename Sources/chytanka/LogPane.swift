@@ -122,13 +122,21 @@ final class LogPane: NSView, NSTableViewDataSource, NSTableViewDelegate {
   }
 
   /// The file keeps English names of the sources, whatever the language of the app.
-  private static func title(ofSource source: String) -> String {
+  static func title(ofSource source: String) -> String {
     switch source {
     case "Selection": String(localized: "Selection")
     case "Selection, translated by OpenAI": String(localized: "Selection, translated by OpenAI")
-    default: source
+    default: reasons.first { source.hasSuffix(" (\($0.key))") }.map { source.dropLast($0.key.count + 2) + "(\($0.value))" } ?? source
     }
   }
+
+  /// Why the local voice went on for a cloud one.
+  private static let reasons = [
+    "no key": String(localized: "no key"),
+    "no access to the key": String(localized: "no access to the key"),
+    "cloud too slow": String(localized: "cloud too slow"),
+    "cloud failed": String(localized: "cloud failed"),
+  ]
 
   private func copyButton(_ command: String, row: Int) -> NSButton {
     let action = String(localized: "Copy Resume Command")

@@ -14,6 +14,8 @@ public final class AgentSummaries {
   private let defaults: UserDefaults
   private var source: DispatchSourceRead?
   private var recent: [Data: TimeInterval] = [:]
+  /// Sessions whose summary is still on its way, by the key of that summary.
+  private var identified: [Data: (session: AgentSession, time: TimeInterval)] = [:]
   private var receive: (() -> Bool)?
   private let masterKey = "chytanka.agents.enabled"
   private let appKey = "chytanka.enabled"
@@ -55,13 +57,11 @@ public final class AgentSummaries {
   public func isReading(_ agent: SummaryAgent) -> Bool { appIsEnabled && isEnabled && self[agent] }
 
   /// `unread` reports a reply whose marked summary the hook could not use. `play` gets the agent,
-  /// the text and a hash of the session. `identified` gets the same hash with the real session just before,
-  /// for the reading log.
+  /// the text, a hash of the session and, for the reading log, the real session.
   /// `ended` gets the same hash when the agent closes the session, also while reading is off.
   public func listen(home: URL, unread: @escaping (SummaryAgent) -> Void = { _ in },
                      ended: @escaping (String) -> Void = { _ in },
-                     identified: @escaping (String, AgentSession) -> Void = { _, _ in },
-                     play: @escaping (SummaryAgent, String, String) -> Void) throws {
+                     play: @escaping (SummaryAgent, String, String, AgentSession?) -> Void) throws {
     let directory = home.appendingPathComponent(".chytanka")
     let path = directory.appendingPathComponent("agent.sock").path
     var address = sockaddr_un()
@@ -145,11 +145,12 @@ public final class AgentSummaries {
         ended(Self.session(bytes))
         return true
       }
-      // The agent byte with its high bit set + the session hash + the session id, a zero byte and its folder.
-      if (10...2048).contains(count), SummaryAgent(rawValue: bytes[0] ^ 0x80) != nil {
-        let parts = String(decoding: bytes[9..<count], as: UTF8.self).split(separator: "\0", maxSplits: 1).map(String.init)
+      // The key of the summary that follows, its agent byte with the high bit set + the session id, a zero byte
+      // and its folder.
+      if (34...2048).contains(count), SummaryAgent(rawValue: bytes[0] ^ 0x80) != nil {
+        let parts = String(decoding: bytes[33..<count], as: UTF8.self).split(separator: "\0", maxSplits: 1).map(String.init)
         if let id = parts.first, let session = AgentSession(id: id, folder: parts.count > 1 ? parts[1] : nil) {
-          identified(Self.session(bytes), session)
+          self?.identified[Data([bytes[0] ^ 0x80] + bytes[1..<33])] = (session, ProcessInfo.processInfo.systemUptime)
         }
         return true
       }
@@ -158,9 +159,11 @@ public final class AgentSummaries {
       let key = Data(bytes.prefix(33))
       let now = ProcessInfo.processInfo.systemUptime
       self.recent = self.recent.filter { now - $0.value < 60 }
+      let session = self.identified.removeValue(forKey: key)?.session
+      self.identified = self.identified.filter { now - $0.value.time < 60 }
       guard self.recent.updateValue(now, forKey: key) == nil, self.isReading(agent),
             let text = String(bytes: bytes[33..<count], encoding: .utf8), text.count <= 600 else { return true }
-      play(agent, text, Self.session(bytes))
+      play(agent, text, Self.session(bytes), session)
       return true
     }
     self.receive = receive

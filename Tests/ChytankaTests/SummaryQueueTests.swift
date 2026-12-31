@@ -726,13 +726,12 @@ final class SummaryQueueTests: XCTestCase {
     defer { silent.close() }
     silent.keychain.answerAlways(.missing)
     let silentLog = log(silent)
-    silent.app.identify("hash", try XCTUnwrap(AgentSession(id: "a-1", folder: "/tmp")))
-    silent.app.readSummary(.claude, "Перший.", session: "hash")
+    silent.app.readSummary(.claude, "Перший.", session: "hash", resume: "claude --resume a-1")
     try await silent.wait { silent.manual.count == 1 }
     silent.finishManual()
     try await silent.wait { !silentLog.entries().isEmpty }
     try await silent.settle()
-    XCTAssertEqual(lines(silentLog), ["Claude Code (no key) | \(local) | 7 | cd '/tmp' && claude --resume a-1"])
+    XCTAssertEqual(lines(silentLog), ["Claude Code (no key) | \(local) | 7 | claude --resume a-1"])
 
     // The cloud reads one sentence and fails in the second.
     let rig = try Rig()
@@ -767,6 +766,27 @@ final class SummaryQueueTests: XCTestCase {
     ])
   }
 
+  /// Stopped while the cloud still prepares the first sentence: nothing sounded, so nothing is logged.
+  @MainActor
+  func testAReadingWithoutSoundIsNotLogged() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    let log = ReadingLog(file: FileManager.default.temporaryDirectory.appendingPathComponent(rig.suite + "/reading.log"))
+    defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
+    rig.app.readingLog = log
+    // One earlier reading that sounded must not count for the next one.
+    for sounds in [true, false] {
+      if sounds { rig.cloud.set { _ in nil } } else { rig.cloud.set { _ in try await Task.sleep(for: .seconds(60)); return nil } }
+      rig.app.readSummary(.claude, sounds ? "Перший." : "Другий.")
+      try await rig.wait { rig.spoken.all.count == (sounds ? 1 : 2) }
+      if sounds { try await rig.wait { rig.players.count == 1 }; rig.finish() } else { rig.press("Stop") }
+      try await rig.wait { !rig.speaker.isSpeaking }
+      try await rig.settle()
+      XCTAssertEqual(log.entries().map(\.characters), [7])
+    }
+    XCTAssertEqual(log.entries().map(\.source), ["Claude Code"])
+  }
+
   /// A summary keeps the folder it came from, whatever the session does while it waits.
   @MainActor
   func testAWaitingSummaryKeepsItsResumeCommand() async throws {
@@ -776,11 +796,9 @@ final class SummaryQueueTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
     rig.app.readingLog = log
     for folder in ["/tmp/a", "/tmp/b", "/tmp/c"] {
-      rig.app.identify("hash", try XCTUnwrap(AgentSession(id: "s-1", folder: folder)))
-      rig.app.readSummary(.codex, folder, session: "hash")
+      rig.app.readSummary(.codex, folder, session: "hash", resume: AgentSession(id: "s-1", folder: folder)?.resumeCommand(for: .codex))
     }
-    rig.app.identify("other", try XCTUnwrap(AgentSession(id: "s-2", folder: "/tmp/d")))
-    rig.app.readSummary(.codex, "/tmp/d", session: "other")
+    rig.app.readSummary(.codex, "/tmp/d", session: "other", resume: AgentSession(id: "s-2", folder: "/tmp/d")?.resumeCommand(for: .codex))
     rig.app.endSession("hash")
     for number in 1...4 {
       try await rig.wait { rig.players.count == number }
@@ -1072,7 +1090,7 @@ final class SummaryQueueTests: XCTestCase {
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: home) }
     var received: [String] = []
-    try rig.app.summaries.listen(home: home) { agent, text, _ in
+    try rig.app.summaries.listen(home: home) { agent, text, _, _ in
       received.append(text)
       rig.app.readSummary(agent, text)
     }
