@@ -16,6 +16,7 @@ class App:
   # What a user needs from the app, and the checks of scripts/test-vm.py that prove it. No check: not tested.
   functions = {
     "a selection is read aloud": ("selection-text", "selection-browser"),
+    "the selection is copied and cleared": ("selection-copy",),
     "Control-Escape without a selection": ("selection-none",),
     "Escape and Stop during a selection": ("selection-keys",),
     "the shortcut without the permission": ("candidate-permission", "candidate-hot-key"),

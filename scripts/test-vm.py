@@ -11,6 +11,7 @@ Needs Tart and a stopped VM sonoma-base. Results go to build/vm/<time>. Exit cod
 passed, 1 a check failed, 2 nothing was started, 3 nothing failed but some checks could not run.
 """
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -26,6 +27,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
 import signing  # noqa: E402
+import vmtest  # noqa: E402
 from auth import ask_person  # noqa: E402
 from sound import heard  # noqa: E402
 from tartvm import Failed, NotApplicable, Refused, Report, Skipped, VM, check_host, fingerprint, machines, tart  # noqa: E402
@@ -317,13 +319,17 @@ def check_enabled(vm, app):
   return "nothing is read while the app is off"
 
 
+def keeps_log(app):
+  """v0.0.13 brings the reading log, and with it copies and clears a selection."""
+  return tuple(map(int, app.info()["CFBundleShortVersionString"].split("."))) >= (0, 0, 13)
+
+
 def check_reading_log(vm, app):
   file = "$HOME/Library/Logs/Chytanka/reading.log"
   if vm.run(f"test -f {file}", check=False).returncode:
-    version = app.info()["CFBundleShortVersionString"]
-    if tuple(map(int, version.split("."))) < (0, 0, 13):
+    if not keeps_log(app):
       raise NotApplicable("this version keeps no reading log")
-    raise Failed(f"{version} wrote no reading log")
+    raise Failed("the app wrote no reading log")
   text = vm.run(f"cat {file}").stdout.decode()
   if any(part in text for part in (*SUMMARIES, "Синтетичний", "синтетичний")):
     raise Failed("the log holds the text that was read")
@@ -343,7 +349,10 @@ def check_updates(vm, app, message):
 
 def check_persistence(vm, app):
   """Launch at Login and the settings after a real restart."""
-  app.set_switch("General", "AXCheckBox", "Launch at Login", True)
+  try:
+    app.set_switch("General", "AXCheckBox", "Launch at Login", True)
+  finally:
+    vmtest.login_approved(vm, BUNDLE)
   speed = saved(vm, "chytanka.speed")
   since = app.mark()
   vm.reboot()
@@ -516,7 +525,14 @@ def check_selection(vm, app, name="selection-text"):
     vm.screenshot(name + "-reading")
     app.wait_status("Chytanka", 40)
     app.wait_log(since, "selection via accessibility")
-  proof = heard(vm, name, read, SPOKEN, [UNSPOKEN])
+  return heard(vm, name, read, SPOKEN, [UNSPOKEN])
+
+
+def check_after_selection(vm, app):
+  """What the reading of check_selection left behind."""
+  if not keeps_log(app):
+    raise NotApplicable("this version neither copies nor clears a selection")
+  text = " ".join(SPOKEN)
   if vm.ui("clipboard").strip() != text:
     raise Failed("the clipboard does not hold the selection")
   if vm.ui("selection", "TextEdit", "AXTextArea", "").strip():
@@ -524,7 +540,7 @@ def check_selection(vm, app, name="selection-text"):
   last = vm.run("tail -1 $HOME/Library/Logs/Chytanka/reading.log").text
   if f"| {len(text)} characters" not in last:
     raise Failed("reading log: " + last)
-  return proof + ", copied, selection cleared"
+  return "copied, selection cleared, one line in the reading log"
 
 
 def check_browser_selection(vm, app):
@@ -607,6 +623,7 @@ def selection_checks(args, output, report, work, info):
     ("trusted", "Accessibility in a clone of the prepared VM", lambda: check_trusted(vm, app, test_copy(work), info)),
     ("voice", "voice and its sample by sound", lambda: check_voice(vm, app, True)),
     ("text", "reading a selection in TextEdit", lambda: check_selection(vm, app)),
+    ("copy", "the selection is copied and cleared", lambda: check_after_selection(vm, app)),
     ("browser", "reading a selection in Safari", lambda: check_browser_selection(vm, app)),
     ("keys", "Escape, Control-Escape and Stop during a selection", lambda: check_selection_keys(vm, app)),
     ("queue", "summaries wait for the selection", lambda: check_selection_queue(vm, app)),
@@ -616,7 +633,7 @@ def selection_checks(args, output, report, work, info):
 
   def check_all():
     for name, title, body in bodies:
-      report.check("selection-" + name, "candidate: " + title, body, () if name == "trusted" else ["selection-trusted"])
+      report.check("selection-" + name, "candidate: " + title, body, {"trusted": (), "copy": ["selection-text"]}.get(name, ["selection-trusted"]))
 
   if args.clean or READY not in machines() or not signing.exists():
     def missing():
@@ -800,8 +817,9 @@ def prepare(args, output, work):
       try:
         vm.shut_down()
       except (Failed, subprocess.TimeoutExpired):
-        stopped = tart("stop", READY, "--timeout", "20", timeout=90)
-        if stopped.returncode:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+          tart("stop", READY, "--timeout", "20", timeout=90)
+        if READY not in machines() or machines()[READY]["State"] != "stopped":
           print(f"{READY} still runs, stop it: tart stop {READY}", file=sys.stderr)
 
 
