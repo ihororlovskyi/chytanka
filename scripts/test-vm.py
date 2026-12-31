@@ -810,14 +810,16 @@ def prepare(args, output, work):
     # Once a person has allowed the app the VM is worth keeping, whatever fails after it. It must not keep a place, though.
     if not allowed:
       vm.destroy()
-    elif not vm.stopped():
+    else:
+      # Whatever goes wrong here, a VM that may still run is named.
       try:
-        vm.shut_down()
-      except (Failed, subprocess.TimeoutExpired):
-        with contextlib.suppress(subprocess.TimeoutExpired):
+        if not vm.stopped():
+          vm.shut_down()
+      except Exception:
+        with contextlib.suppress(Exception):
           tart("stop", READY, "--timeout", "20", timeout=90)
         state = "unknown"
-        with contextlib.suppress(Refused, subprocess.TimeoutExpired):
+        with contextlib.suppress(Exception):
           state = machines().get(READY, {}).get("State", "unknown")
         if state != "stopped":
           print(f"{READY} was not stopped, its state is {state}. Stop it: tart stop {READY}", file=sys.stderr)

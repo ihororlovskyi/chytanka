@@ -99,7 +99,8 @@ class App:
       self.quit()
       forget_privacy(self.vm, self.bundle)
       self.open()
-      show_question(self.vm, self.name, "Accessibility")
+      if not show_question(self.vm, self.name, "Accessibility"):
+        raise Failed("macOS shows no question about Accessibility")
       needs_person(self.name, self.PERMISSIONS)
     return self.ALLOWED
 

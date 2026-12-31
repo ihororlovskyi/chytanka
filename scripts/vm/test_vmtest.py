@@ -287,6 +287,32 @@ class ElementsTest(unittest.TestCase):
       vm.elements("x")
 
 
+class PreparedTest(unittest.TestCase):
+  """`scripts/test-vm.py prepare` keeps the VM a person has allowed, and names it when it may still run."""
+
+  def prepare(self, listed):
+    loader = importlib.machinery.SourceFileLoader("test_vm_script", str(vmtest.ROOT / "scripts/test-vm.py"))
+    script = importlib.util.module_from_spec(importlib.util.spec_from_loader("test_vm_script", loader))
+    loader.exec_module(script)
+    vm = mock.Mock()
+    vm.stopped.return_value = False
+    vm.shut_down.side_effect = subprocess.TimeoutExpired("tart", 120)
+    app = mock.Mock()
+    app.wait_log.return_value = "launched, accessibility trusted: true"
+    with mock.patch.multiple(script, check_host=mock.DEFAULT, build_candidate=mock.DEFAULT, test_copy=mock.DEFAULT, ask_person=mock.DEFAULT,
+                             VM=mock.Mock(return_value=vm), Chytanka=mock.Mock(return_value=app),
+                             tart=mock.Mock(side_effect=OSError("no tart")), machines=mock.Mock(side_effect=[{}, listed])), \
+         contextlib.redirect_stderr(io.StringIO()) as output, self.assertRaises(subprocess.TimeoutExpired):
+      script.prepare(mock.Mock(), None, None)
+    vm.destroy.assert_not_called()
+    return output.getvalue()
+
+  def test_a_vm_that_may_still_run_is_named(self):
+    for listed in (OSError("no tart"), json.JSONDecodeError("bad", "", 0), {}, {"chytanka-ready": {"State": "running"}}):
+      self.assertIn("tart stop chytanka-ready", self.prepare(listed))
+    self.assertEqual(self.prepare({"chytanka-ready": {"State": "stopped"}}), "")
+
+
 class AuthTest(unittest.TestCase):
   """Only a person allows the app."""
 
@@ -336,6 +362,13 @@ class AuthTest(unittest.TestCase):
     with answers, mock.patch.object(sys.modules["app"], "ask_person"), mock.patch.multiple(app, open=mock.DEFAULT, menu=mock.DEFAULT), \
          self.assertRaises(tartvm.Skipped):
       app.ask_person()
+
+  def test_only_an_open_question_is_left_to_the_person(self):
+    for shown, result in ((True, tartvm.Skipped), (False, tartvm.Failed)):
+      app, answers = self.app(["Accessibility"])
+      with answers, mock.patch.multiple(sys.modules["app"], forget_privacy=mock.DEFAULT, show_question=lambda *_: shown), \
+           mock.patch.multiple(app, open=mock.DEFAULT, menu=mock.DEFAULT), self.assertRaises(result):
+        app.for_person()
 
   def test_an_update_that_lost_it_waits_for_a_person(self):
     app, answers = self.app(["Accessibility"], ["Accessibility"])
@@ -397,22 +430,21 @@ class KeepTest(unittest.TestCase):
 
   def test_open_leaves_the_questions_of_macos_to_the_person(self):
     self.shown, self.archive = ["Approval Required"], "candidate.zip"
-    # System Settings has one window: a question about a permission keeps it, but only one that is really there.
+    # System Settings has one window: a question about a permission gets it, while there is one.
     asks = tartvm.Skipped("macOS asks")
-    for reason, question in ((asks, True), (asks, False), (None, False)):
-      vm, app = mock.Mock(), mock.Mock(hosts=())
-      vm.element.side_effect = lambda bundle, role, name, question=question: question and name == "Modify Settings"
-      app.for_person.side_effect = reason
+    for permissions, question, page in (((), asks, True), (("Accessibility",), asks, False), (("Accessibility",), None, True)):
+      vm, app = mock.Mock(), mock.Mock(hosts=(), PERMISSIONS=permissions)
+      app.for_person.side_effect = question
       self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 3)
-      self.assertEqual(any("LoginItems" in str(call) for call in vm.run.call_args_list), not question)
+      self.assertEqual(any("LoginItems" in str(call) for call in vm.run.call_args_list), page)
       self.assertEqual(self.order, ["install_candidate", "start_at_login", "for_person"])
       app.new_build.assert_not_called()
       vm.destroy.assert_not_called()
 
-  def test_open_reports_a_window_that_cannot_be_read(self):
+  def test_open_reports_a_page_that_does_not_come(self):
     self.shown, self.archive = ["Approval Required"], "candidate.zip"
-    vm, app = mock.Mock(), mock.Mock(hosts=())
-    vm.element.side_effect = tartvm.Failed("the connection is lost")
+    vm, app = mock.Mock(), mock.Mock(hosts=(), PERMISSIONS=())
+    vm.wait_element.side_effect = tartvm.Failed("Not seen")
     self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 1)
     vm.destroy.assert_called_once()
 
@@ -516,7 +548,7 @@ class RunTest(unittest.TestCase):
           script = importlib.util.module_from_spec(importlib.util.spec_from_loader("test_vm_script", loader))
           loader.exec_module(script)
           with self.assertRaisesRegex(tartvm.Refused, "Another.app"):
-            script.build_candidate(str(archive), work)
+            script.build_candidate(str(archive), Path(tempfile.mkdtemp(dir=folder)))
 
   def test_only_the_ready_vm_may_leave_the_uninstall_out(self):
     vm, app = mock.Mock(), mock.Mock(cask="x")
