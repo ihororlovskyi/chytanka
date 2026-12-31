@@ -138,7 +138,7 @@ func holes(in samples: [Float]) -> [Range<Int>] {
 }
 
 /// 1 when the recording holds the reference unchanged at some place. Damaged frames are left out, and a place
-/// with less than 60 % of whole frames proves nothing.
+/// with less than 70 % of whole frames proves nothing.
 func likeness(of reference: [[Float]], in recording: [[Float]], whole: [Bool]) -> (score: Float, second: Double, whole: Float) {
   guard !reference.isEmpty, recording.count >= reference.count else { return (0, 0, 0) }
   var best: (Float, Double, Float) = (0, 0, 0)
@@ -149,7 +149,7 @@ func likeness(of reference: [[Float]], in recording: [[Float]], whole: [Bool]) -
       count += 1
     }
     let part = count / Float(reference.count)
-    guard part >= 0.6 else { continue }
+    guard part >= 0.7 else { continue }
     if sum / count > best.0 { best = (sum / count, Double(offset) * 0.02, part) }
   }
   return best

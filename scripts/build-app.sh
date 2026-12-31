@@ -7,7 +7,7 @@
 #
 # --rc signs with one certificate, so that macOS keeps the permissions between candidates.
 # CHYTANKA_SIGN_IDENTITY takes another one, or - for an ad-hoc signature.
-# On a Mac with the VMs of scripts/test-vm.py a candidate that did not pass there ends with an error.
+# Exit code 1: it did not pass. Exit code 3: built, but this Mac has no VM of scripts/test-vm.py to test it.
 set -e
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -92,7 +92,9 @@ if [ "$MODE" = --rc ]; then
       exit 1
     fi
   else
-    echo "NOT TESTED in a VM, see scripts/vm/README.md" >&2
+    echo "$APP"
+    echo "Built, but NOT TESTED in a VM, see scripts/vm/README.md" >&2
+    exit 3
   fi
   echo "$APP"
   exit 0

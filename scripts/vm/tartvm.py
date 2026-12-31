@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -72,7 +73,9 @@ def fingerprint(name):
 
 
 def free_disk():
-  return shutil.disk_usage(Path.home()).free
+  """The least free of the volumes a run writes to: the VMs, the temporary files and the reports."""
+  places = [disk_image("").parent, Path(tempfile.gettempdir()), HERE]
+  return min(shutil.disk_usage(place).free for place in places)
 
 
 def check_host(template):
@@ -296,9 +299,10 @@ class Recording:
       raise Failed(f"not every sentence was heard: {scores}")
     if any(match["score"] > 0.75 for match in rest):
       raise Failed("a sentence was heard that should not be read")
-    places = [match["second"] for match in heard]
-    if places != sorted(places):
-      raise Failed(f"wrong order: {places}")
+    for one, next_one in zip(heard, heard[1:]):
+      # Each sentence has a stretch of its own, one after another.
+      if next_one["second"] < one["second"] + 0.8 * one["length"]:
+        raise Failed(f"wrong order: {[match['second'] for match in heard]}")
     return f"heard in the sound ({scores}" + (f"; others at most {max(match['score'] for match in rest):.2f})" if rest else ")")
 
 

@@ -223,32 +223,45 @@ def check_voice(vm, app):
   return "Lesya is the voice, its sample plays to the end, cloud voices wait for a key"
 
 
+def shown_speed(vm, app):
+  app.settings_with("AXSlider", "Reading Speed")
+  return next(int(item["value"][:-1]) for item in vm.elements(BUNDLE)
+              if item["role"] == "AXStaticText" and re.fullmatch(r"\d+%", item.get("value", "")))
+
+
 def check_speed(vm, app):
-  before = float(app.settings_with("AXSlider", "Reading Speed")["value"])
+  before = shown_speed(vm, app)
   vm.ui("increment", BUNDLE, "AXSlider", "Reading Speed")
-  after = float(vm.element(BUNDLE, "AXSlider", "Reading Speed")["value"])
-  if after <= before:
-    raise Failed(f"the slider stayed at {before}")
-  return f"step {before:.0f} to {after:.0f}, saved as {saved(vm, 'chytanka.speed')} %"
+  after = vm.wait_for("a higher speed", lambda: max(shown_speed(vm, app), before) - before) + before
+  kept = int(saved(vm, "chytanka.speed"))
+  if kept != after:
+    raise Failed(f"Settings show {after} %, saved {kept} %")
+  return f"{before} % to {after} %, shown and saved"
 
 
 def saved(vm, key):
   return vm.run(f"defaults read {BUNDLE} {key}").text
 
 
-def check_queue(vm, app):
+def check_queue(vm, app, sound):
+  """With sound at the normal speed only: the pattern of a sentence is recorded at that speed."""
   app.set_switch("Agents", "AXButton", "Agent Summaries", True)
   app.set_switch("Agents", "AXCheckBox", "Claude Code, Read Summaries", True)
-  since = app.mark()
-  app.send([SHORT, SHORT])
-  app.wait_status("Chytanka is reading")
-  vm.screenshot("reading")
-  vm.wait_for("both summaries end", lambda: sum("end " in line for line in app.log(since)) == 2, 60)
-  events = [re.sub(r"summary \d+ claude ", "", line) for line in app.log(since) if line.startswith("summary")]
-  if events != ["start", "end finished"] * 2:
-    raise Failed(f"events: {events}")
-  app.wait_status("Chytanka")
-  return "two summaries read one after another, each to the end"
+
+  def read():
+    since = app.mark()
+    app.send(SUMMARIES)
+    app.wait_status("Chytanka is reading")
+    vm.screenshot("reading")
+    vm.wait_for("both summaries end", lambda: sum("end " in line for line in app.log(since)) == 2, 60)
+    events = [re.sub(r"summary \d+ claude ", "", line) for line in app.log(since) if line.startswith("summary")]
+    if events != ["start", "end finished"] * 2:
+      raise Failed(f"events: {events}")
+    app.wait_status("Chytanka")
+  if not sound:
+    read()
+    return "two summaries read one after another, each to the end"
+  return "two summaries in order, " + heard(vm, "queue", read, SUMMARIES, [UNSPOKEN])
 
 
 def check_pause(vm, app):
@@ -296,9 +309,12 @@ def check_enabled(vm, app):
 def check_reading_log(vm, app):
   file = "$HOME/Library/Logs/Chytanka/reading.log"
   if vm.run(f"test -f {file}", check=False).returncode:
-    raise NotApplicable("this version keeps no reading log")
+    version = app.info()["CFBundleShortVersionString"]
+    if tuple(map(int, version.split("."))) < (0, 0, 13):
+      raise NotApplicable("this version keeps no reading log")
+    raise Failed(f"{version} wrote no reading log")
   text = vm.run(f"cat {file}").stdout.decode()
-  if "Синтетичний" in text or "синтетичний" in text:
+  if any(part in text for part in (*SUMMARIES, "Синтетичний", "синтетичний")):
     raise Failed("the log holds the text that was read")
   if "characters" not in text:
     raise Failed("the log has no reading")
@@ -324,13 +340,13 @@ def check_persistence(vm, app):
   app.wait_log(since, "launched, accessibility trusted", 60)
   time.sleep(3)
   dismiss_permission(vm)
-  slider = app.settings_with("AXSlider", "Reading Speed")
+  shown = shown_speed(vm, app)
   app.settings("Agents")
   agent = vm.element(BUNDLE, "AXCheckBox", "Claude Code, Read Summaries")
   app.settings("General")
   login = vm.element(BUNDLE, "AXCheckBox", "Launch at Login")
-  if (saved(vm, "chytanka.speed"), agent["value"], login["value"]) != (speed, "1", "1"):
-    raise Failed(f"speed {slider['value']}, Claude Code {agent['value']}, Launch at Login {login['value']}")
+  if (saved(vm, "chytanka.speed"), str(shown), agent["value"], login["value"]) != (speed, speed, "1", "1"):
+    raise Failed(f"speed {shown} instead of {speed}, Claude Code {agent['value']}, Launch at Login {login['value']}")
   return f"the app is back after a restart, speed {speed} %, the agent and Launch at Login are still on"
 
 
@@ -339,8 +355,9 @@ def common_checks(report, vm, app, key, update_message, opened):
     report.check(f"{key}-{name}", f"{key}: {title}", body, (opened, *needs))
   check("hot-key", "Control-Escape without the permission", lambda: check_hot_key_without_permission(vm, app))
   check("voice", "voice and its sample", lambda: check_voice(vm, app))
+  # The stable version starts at the normal speed. The candidate keeps the changed one, its sound is checked later.
+  check("queue", "queue of agent summaries", lambda: check_queue(vm, app, key == "stable"))
   check("speed", "reading speed", lambda: check_speed(vm, app))
-  check("queue", "queue of agent summaries", lambda: check_queue(vm, app))
   check("pause", "Escape pauses and resumes", lambda: check_pause(vm, app), [f"{key}-queue"])
   check("stop-menu", "Stop in the menu", lambda: check_stop(vm, app, lambda: app.menu("Stop")), [f"{key}-queue"])
   check("stop-key", "Control-Escape stops", lambda: check_stop(
@@ -491,7 +508,18 @@ def check_browser_selection(vm, app):
 
   def read():
     select_all(vm, "Safari", page, "AXWebArea", PAGE)
-    since = read_selection(vm, app)
+    started = app.mark()
+    try:
+      since = read_selection(vm, app)
+    except Failed as error:
+      # Still a failure. This only tells a late copy from a lost one, for whoever looks for the cause.
+      late = vm.ui("clipboard").strip() == PAGE
+      kept = vm.ui("selection", "Safari", "AXWebArea", "").strip() == PAGE
+      first = [line for line in app.log(started) if "select" in line]
+      vm.ui("key", ESCAPE, "control")
+      time.sleep(4)
+      raise Failed(f"{error}; log: {first}; the text reached the clipboard later: {late}; still selected: {kept}; "
+                   f"after a second press: {[line for line in app.log(started) if 'select' in line][len(first):]}")
     app.wait_status("Chytanka", 40)
     routes.append(app.wait_log(since, "selection via"))
   return heard(vm, "selection-browser", read, [PAGE], [UNSPOKEN]) + ", " + routes[-1]
@@ -689,11 +717,11 @@ def run(args, output, work):
   selection_checks(args, output, report, work, info)
   facts["finished"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
   facts["template unchanged"] = fingerprint(args.template) == original
-  facts["test clones deleted"] = not [name for name in machines() if name.startswith("chytanka-test-")]
+  facts["test clones deleted"] = not vm.created
   report.save()
   counts = report.counts()
   print(", ".join(f"{count} {name}" for name, count in counts.items()) + f"\n{output}/report.md")
-  if counts["failed"] or not facts["template unchanged"] or facts.get(READY + " unchanged") is False:
+  if counts["failed"] or not facts["template unchanged"] or not facts["test clones deleted"] or facts.get(READY + " unchanged") is False:
     return 1
   if report.untested():
     print("NOT TESTED: " + ", ".join(report.untested()))
