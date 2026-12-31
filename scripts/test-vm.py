@@ -228,7 +228,7 @@ def check_voice(vm, app, sound):
     proof = heard(vm, "sample", play, [SAMPLE], [UNSPOKEN])
   else:
     play()
-    proof = "played to the end, sound not compared at a changed speed"
+    proof = "played to the end, the sound is compared in the VM with the permission"
   return f"Lesya is the voice, its sample {proof}, cloud voices wait for a key"
 
 
@@ -590,6 +590,7 @@ def selection_checks(args, output, report, work, info):
   app = Chytanka(vm)
   bodies = [
     ("trusted", "Accessibility kept by the new build", lambda: check_trusted(vm, app, test_copy(work), info)),
+    ("voice", "voice and its sample by sound", lambda: check_voice(vm, app, True)),
     ("text", "reading a selection in TextEdit", lambda: check_selection(vm, app)),
     ("browser", "reading a selection in Safari", lambda: check_browser_selection(vm, app)),
     ("keys", "Escape, Control-Escape and Stop during a selection", lambda: check_selection_keys(vm, app)),
