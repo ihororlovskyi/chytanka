@@ -441,14 +441,16 @@ def launch_trusted(vm, app):
   return line
 
 
-def select_all(vm, target, file, role):
+def select_all(vm, target, file, role, expected=None):
   vm.run(f"open -a '{target}' {file}")
   vm.wait_element(target, role, "", 60)
   time.sleep(3)
   # Safari opens with the keyboard in the address field.
   vm.ui("click", target, role, "")
   vm.ui("key", KEY_A, "command")
-  time.sleep(0.5)
+  if expected:
+    # From here on a selection that the app does not find is a fault of the app, not of a slow guest.
+    vm.wait_for(f"the selection in {target}", lambda: vm.ui("selection", target, role, "").strip() == expected)
 
 
 def read_selection(vm, app):
@@ -463,7 +465,7 @@ def check_selection(vm, app, name="selection-text"):
   file = vm.write("selection.txt", text)
 
   def read():
-    select_all(vm, "TextEdit", file, "AXTextArea")
+    select_all(vm, "TextEdit", file, "AXTextArea", text)
     since = read_selection(vm, app)
     vm.screenshot(name + "-reading")
     app.wait_status("Chytanka", 40)
@@ -484,7 +486,7 @@ def check_browser_selection(vm, app):
   routes = []
 
   def read():
-    select_all(vm, "Safari", page, "AXWebArea")
+    select_all(vm, "Safari", page, "AXWebArea", PAGE)
     since = read_selection(vm, app)
     app.wait_status("Chytanka", 40)
     routes.append(app.wait_log(since, "selection via"))
@@ -492,8 +494,9 @@ def check_browser_selection(vm, app):
 
 
 def check_selection_keys(vm, app):
-  file = vm.write("long.txt", ENDLESS.format("виділення"))
-  select_all(vm, "TextEdit", file, "AXTextArea")
+  text = ENDLESS.format("виділення")
+  file = vm.write("long.txt", text)
+  select_all(vm, "TextEdit", file, "AXTextArea", text)
   read_selection(vm, app)
   vm.ui("key", ESCAPE)
   app.wait_status("Paused")
@@ -504,7 +507,7 @@ def check_selection_keys(vm, app):
   app.wait_status("Chytanka is reading")
   vm.ui("key", ESCAPE, "control")
   app.wait_status("Chytanka", 3)
-  select_all(vm, "TextEdit", file, "AXTextArea")
+  select_all(vm, "TextEdit", file, "AXTextArea", text)
   read_selection(vm, app)
   app.menu("Stop")
   app.wait_status("Chytanka", 3)
@@ -518,7 +521,7 @@ def check_selection_queue(vm, app):
   file = vm.write("selection.txt", " ".join(SPOKEN))
 
   def read():
-    select_all(vm, "TextEdit", file, "AXTextArea")
+    select_all(vm, "TextEdit", file, "AXTextArea", " ".join(SPOKEN))
     since = read_selection(vm, app)
     app.send(SUMMARIES)
     vm.wait_for("both summaries end", lambda: sum("end finished" in line for line in app.log(since)) == 2, 60)

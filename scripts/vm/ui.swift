@@ -85,6 +85,15 @@ func find(_ app: String, _ role: String, _ name: String) throws -> AXUIElement {
   return found
 }
 
+/// Web pages describe a selection with markers, other text with a string.
+func selection(_ element: AXUIElement) -> String {
+  let string = text(element, kAXSelectedTextAttribute)
+  guard string.isEmpty, let range = attribute(element, "AXSelectedTextMarkerRange") else { return string }
+  var value: CFTypeRef?
+  AXUIElementCopyParameterizedAttributeValue(element, "AXStringForTextMarkerRange" as CFString, range, &value)
+  return value as? String ?? ""
+}
+
 func pause(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
 
 func click(_ point: CGPoint, right: Bool) {
@@ -156,7 +165,7 @@ func run(_ arguments: [String]) throws {
     key(code, argument(2))
   case "selection":
     // The selected text of an element: shows whether the app under test cleared it.
-    print(text(try find(argument(1), argument(2), argument(3)), kAXSelectedTextAttribute))
+    print(selection(try find(argument(1), argument(2), argument(3))))
   case "clipboard":
     print(NSPasteboard.general.string(forType: .string) ?? "")
   default:
