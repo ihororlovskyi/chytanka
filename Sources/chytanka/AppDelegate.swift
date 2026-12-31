@@ -339,7 +339,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     connect(window.enabled, #selector(toggleEnabled))
     connect(window.login, #selector(toggleLaunchAtLogin))
     connect(window.summaries, #selector(toggleAllSummaries))
-    connect(window.allowKey, #selector(allowKeyAccess))
+    for controls in window.keys.values {
+      connect(controls.edit, #selector(editKey(_:)))
+      connect(controls.allow, #selector(allowKeyAccess(_:)))
+    }
     connect(window.sessionVoices, #selector(toggleSessionVoices))
     for controls in window.agents.values {
       connect(controls.read, #selector(toggleSummaries(_:)))
@@ -375,9 +378,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     refreshLoginItem(window)
     window.voiceUnavailable.isHidden = defaultVoice != nil || HolosVoice(identifier: voicePreference.identifier) == nil
     let locked = lockedProvider
+    for provider in CloudProvider.allCases { window.show(keys(of: provider).access, of: provider) }
     window.show(keyAccess: locked.map { keys(of: $0).access } ?? .unknown, provider: locked ?? .openAI)
     window.summaries.state = summaries.isEnabled ? .on : .off
     window.show(summariesAvailable: summaryAvailable)
+    window.show(connectionsAvailable: summaries.isEnabled)
     window.sessionVoices.state = sessionVoices.isEnabled ? .on : .off
     window.sessionVoices.isEnabled = summaries.isEnabled
     refreshVoicesPane(window)
@@ -386,7 +391,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     for (agent, controls) in window.agents {
       controls.read.state = summaries[agent] ? .on : .off
       controls.read.isEnabled = summaryAvailable && summaries.isEnabled
-      controls.manage.isEnabled = summaries.isEnabled
       rebuildVoices(controls.voice, for: agent)
       // The saved choice stays and works again once each session no longer has its own voice.
       controls.voice.isEnabled = !random && summaries.isEnabled
@@ -425,11 +429,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   /// The one click that may bring the Keychain dialog up. It sends nothing anywhere.
-  @objc private func allowKeyAccess() { allowKey(of: lockedProvider ?? .openAI) }
-
-  func allowKey(of provider: CloudProvider) {
-    Task { _ = try? await keys(of: provider).value(interactive: true) }
+  @objc private func allowKeyAccess(_ sender: NSButton) {
+    let keys = keys(of: CloudProvider.allCases[sender.tag])
+    Task { _ = try? await keys.value(interactive: true) }
   }
+
+  @objc private func editKey(_ sender: NSButton) { setKey(of: CloudProvider.allCases[sender.tag]) }
 
   @objc private func togglePause() {
     if let event = NSApp.currentEvent, EscapeMonitor.matches(event) { escapeInMenu(event) } else { pauseOrResume() }

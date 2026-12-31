@@ -18,8 +18,6 @@ struct VoiceGroup: Equatable {
   /// A short state after the title, such as Not configured.
   var status: String?
   var note: String?
-  /// Only a cloud provider has a key. Its button and state stand at the right of the title.
-  var key: CloudKey.Access?
   /// The title of the button under the voices.
   var setup: String?
   var voices: [VoiceRow] = []
@@ -42,28 +40,20 @@ final class VoicesPane: NSView {
   /// The triangles of the categories.
   private(set) var foldButtons: [String: NSButton] = [:]
   private(set) var setupButtons: [String: NSButton] = [:]
-  /// Add Key or Edit of each cloud provider.
-  private(set) var keyButtons: [String: NSButton] = [:]
-  /// The state of the key. While access is denied a click on it asks macOS for the access.
-  private(set) var accessButtons: [String: NSButton] = [:]
   private(set) var groups: [VoiceGroup] = []
   var onInclude: (([String], Bool) -> Void)?
   var onStar: ((String) -> Void)?
   var onPlay: ((String) -> Void)?
   var onSetup: ((String) -> Void)?
-  var onKey: ((String) -> Void)?
-  var onAllow: ((String) -> Void)?
 
   private var categoryLists: [String: NSStackView] = [:]
   private var counts: [String: NSTextField] = [:]
   let scroll = NSScrollView()
   private let list = NSStackView()
-  private let width: CGFloat
   /// With the title bar and the tabs it fits a screen of 1024 × 768 with the Dock.
   private static let height: CGFloat = 520
 
-  init(width: CGFloat, header: NSView) {
-    self.width = width
+  init(header: NSView) {
     super.init(frame: .zero)
     hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     hint.textColor = .secondaryLabelColor
@@ -133,15 +123,13 @@ final class VoicesPane: NSView {
   }
 
   private static func layout(_ groups: [VoiceGroup]) -> [[String?]] {
-    groups.map { [$0.title, $0.status, $0.note, $0.setup, $0.key.map { "\($0)" }] + $0.voices.flatMap { [$0.identifier, $0.name, $0.category] } }
+    groups.map { [$0.title, $0.status, $0.note, $0.setup] + $0.voices.flatMap { [$0.identifier, $0.name, $0.category] } }
   }
 
   private func build() {
     controls = [:]
     allButtons = [:]
     setupButtons = [:]
-    keyButtons = [:]
-    accessButtons = [:]
     categoryLists = [:]
     counts = [:]
     // The open categories stay open when the list is built again. The first time it is the one of the default voice.
@@ -235,42 +223,7 @@ final class VoicesPane: NSView {
     all.attributedTitle = NSAttributedString(string: title, attributes: [
       .font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.secondaryLabelColor,
     ])
-    guard let access = group.key else { return all }
-    let edit = NSButton(title: access == .missing ? String(localized: "Add Key") : String(localized: "Edit"),
-                        target: self, action: #selector(editKey(_:)))
-    // Until the first read says so, nobody knows whether there is a key.
-    edit.isHidden = access == .unknown
-    keyButtons[group.title] = edit
-    let key = NSStackView(views: [edit])
-    key.orientation = .vertical
-    key.alignment = .trailing
-    key.spacing = 3
-    if access == .ready || access == .denied {
-      let isDenied = access == .denied
-      let state = NSButton(title: "", target: self, action: #selector(allow(_:)))
-      state.isBordered = false
-      state.attributedTitle = NSAttributedString(
-        string: isDenied ? String(localized: "Access needs allow") : String(localized: "Access allowed"),
-        attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
-                     .foregroundColor: isDenied ? NSColor.linkColor : .secondaryLabelColor])
-      // Nothing to do once access is allowed: then it is only a text.
-      if !isDenied {
-        state.target = nil
-        state.action = nil
-        state.refusesFirstResponder = true
-        state.setAccessibilityRole(.staticText)
-      }
-      accessButtons[group.title] = state
-      key.addArrangedSubview(state)
-    }
-    for button in key.arrangedSubviews.compactMap({ $0 as? NSButton }) {
-      button.identifier = NSUserInterfaceItemIdentifier(group.title)
-      button.setAccessibilityLabel(group.title + ", " + button.title)
-    }
-    let heading = NSStackView(views: [all, NSView(), key])
-    heading.alignment = .bottom
-    heading.widthAnchor.constraint(equalToConstant: width).isActive = true
-    return heading
+    return all
   }
 
   private func allButton(_ title: String, of voices: String) -> NSButton {
@@ -322,14 +275,6 @@ final class VoicesPane: NSView {
 
   @objc private func star(_ sender: NSButton) {
     if let voice = sender.identifier?.rawValue { onStar?(voice) }
-  }
-
-  @objc private func editKey(_ sender: NSButton) {
-    if let group = sender.identifier?.rawValue { onKey?(group) }
-  }
-
-  @objc private func allow(_ sender: NSButton) {
-    if let group = sender.identifier?.rawValue { onAllow?(group) }
   }
 
   @objc private func play(_ sender: NSButton) {

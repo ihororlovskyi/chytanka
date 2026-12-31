@@ -1,15 +1,24 @@
 import AppKit
 import ChytankaCore
 
-/// One window with four tabs: General, Voices, Agents and Log.
+/// One window with five tabs: General, Voices, Agents, API and Log.
 @MainActor
 final class SettingsWindow: NSWindow, NSToolbarDelegate {
-  enum Page: String, CaseIterable { case general, voices, agents, log }
+  enum Page: String, CaseIterable { case general, voices, agents, api, log }
 
   struct AgentControls {
     let read: NSButton
     let voice: NSPopUpButton
     let manage: NSButton
+  }
+
+  /// The key of a cloud provider on the API tab.
+  struct KeyControls {
+    /// Add Key or Edit.
+    let edit: NSButton
+    let allowed: NSTextField
+    /// Shown while access is denied. A click asks macOS for the access.
+    let allow: NSButton
   }
 
   let enabled = SettingsWindow.checkbox(String(localized: "Enabled"))
@@ -21,19 +30,20 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   let summaries = NSSwitch()
   let sessionVoices = SettingsWindow.checkbox(String(localized: "Random Voice for Each Session"))
   let agents: [SummaryAgent: AgentControls]
+  let keys: [CloudProvider: KeyControls]
   let keyNotice = NSTextField(wrappingLabelWithString: "")
-  let allowKey = NSButton(title: String(localized: "Allow Access…"), target: nil, action: nil)
   let voiceUnavailable = NSTextField(labelWithString: String(localized: "Selected voice unavailable"))
-  private lazy var keyRow = NSStackView(views: [keyNotice, allowKey])
   let summariesUnavailable = NSTextField(labelWithString: String(localized: "Summary playback unavailable"))
+  let connectionsLocked = NSTextField(labelWithString: String(localized: "To change a connection, turn on Agent Summaries in Agents."))
 
   private lazy var generalScreen = makeGeneralScreen()
   private lazy var agentsScreen = makeAgentsScreen()
-  private(set) lazy var voicesPane = VoicesPane(width: SettingsWindow.width, header: makeVoiceHeader())
+  private lazy var apiScreen = makeAPIScreen()
+  private(set) lazy var voicesPane = VoicesPane(header: makeVoiceHeader())
   private(set) lazy var logPane = LogPane(width: SettingsWindow.width)
   private(set) var page = Page.general
-  /// Called when the Voices tab opens.
-  var onShowVoices: (() -> Void)?
+  /// Called when a tab opens that depends on the keys: Voices or API.
+  var onShowKeys: (() -> Void)?
   /// Called when the Log tab opens.
   var onShowLog: (() -> Void)?
 
@@ -52,6 +62,20 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
       for control in [read, voice, manage] as [NSControl] { control.tag = Int(agent.rawValue) }
       return (agent, AgentControls(read: read, voice: voice, manage: manage))
     })
+    keys = Dictionary(uniqueKeysWithValues: CloudProvider.allCases.enumerated().map { index, provider in
+      let edit = NSButton(title: "", target: nil, action: nil)
+      let allowed = NSTextField(labelWithString: String(localized: "Access allowed"))
+      let allow = NSButton(title: String(localized: "Access needs allow"), target: nil, action: nil)
+      allow.isBordered = false
+      allow.contentTintColor = .linkColor
+      allow.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      allow.setAccessibilityLabel(provider.name + ", " + allow.title)
+      allowed.font = allow.font
+      allowed.textColor = .secondaryLabelColor
+      allowed.setAccessibilityLabel(provider.name + ", " + allowed.stringValue)
+      for button in [edit, allow] { button.tag = index }
+      return (provider, KeyControls(edit: edit, allowed: allowed, allow: allow))
+    })
     super.init(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: true)
     isReleasedWhenClosed = false
     collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
@@ -67,6 +91,8 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     summaries.setAccessibilityLabel(String(localized: "Agent Summaries"))
     summariesUnavailable.textColor = .secondaryLabelColor
     summariesUnavailable.isHidden = true
+    connectionsLocked.textColor = .secondaryLabelColor
+    connectionsLocked.isHidden = true
     title = String(localized: "Chytanka Settings")
     let tabs = NSToolbar(identifier: "settings")
     tabs.delegate = self
@@ -82,13 +108,29 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   func show(keyAccess: CloudKey.Access, provider: CloudProvider) {
     _ = voicesPane
     switch keyAccess {
-    case .denied: keyNotice.stringValue = String(format: String(localized: "%@ key needs access. Summaries use a local voice for now."), provider.name)
-    case .missing: keyNotice.stringValue = String(format: String(localized: "No %@ key. Summaries use a local voice for now."), provider.name)
+    case .denied: keyNotice.stringValue = String(format: String(localized: "%@ key needs access. Allow it in API. Summaries use a local voice for now."), provider.name)
+    case .missing: keyNotice.stringValue = String(format: String(localized: "No %@ key. Add it in API. Summaries use a local voice for now."), provider.name)
     case .unknown, .ready: break
     }
-    keyRow.isHidden = keyAccess == .unknown || keyAccess == .ready
-    // A missing key is added beside its provider; there is nothing to allow.
-    allowKey.isHidden = keyAccess != .denied
+    keyNotice.isHidden = keyAccess == .unknown || keyAccess == .ready
+  }
+
+  /// The row of the provider on the API tab.
+  func show(_ access: CloudKey.Access, of provider: CloudProvider) {
+    guard let controls = keys[provider] else { return }
+    controls.edit.title = access == .missing ? String(localized: "Add Key") : String(localized: "Edit")
+    controls.edit.setAccessibilityLabel(provider.name + ", " + controls.edit.title)
+    // Until the first read says so, nobody knows whether there is a key.
+    controls.edit.isHidden = access == .unknown
+    controls.allowed.isHidden = access != .ready
+    controls.allow.isHidden = access != .denied
+  }
+
+  func show(connectionsAvailable: Bool) {
+    for controls in agents.values { controls.manage.isEnabled = connectionsAvailable }
+    guard connectionsLocked.isHidden != connectionsAvailable else { return }
+    connectionsLocked.isHidden = connectionsAvailable
+    if page == .api { show(.api) }
   }
 
   func show(summariesAvailable: Bool) {
@@ -121,6 +163,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     case .general: (String(localized: "General"), "gearshape")
     case .voices: (String(localized: "Voices"), "waveform")
     case .agents: (String(localized: "Agents"), "terminal")
+    case .api: (String(localized: "API"), "key")
     case .log: (String(localized: "Log"), "list.bullet.rectangle")
     }
     let item = NSToolbarItem(itemIdentifier: identifier)
@@ -139,6 +182,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     case .general: generalScreen
     case .voices: voicesPane
     case .agents: agentsScreen
+    case .api: apiScreen
     case .log: logPane
     }
     let before = frame
@@ -149,7 +193,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
       let bottom = frame.height > before.height ? screen?.visibleFrame.minY ?? -.infinity : -.infinity
       setFrameOrigin(NSPoint(x: frame.minX, y: max(before.maxY - frame.height, bottom)))
     }
-    if opened && page == .voices { onShowVoices?() }
+    if opened && (page == .voices || page == .api) { onShowKeys?() }
     if opened && page == .log { onShowLog?() }
   }
 
@@ -169,9 +213,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     keyNotice.textColor = .secondaryLabelColor
     keyNotice.isSelectable = false
     keyNotice.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    keyRow.spacing = 10
-    keyRow.alignment = .centerY
-    keyRow.isHidden = true
+    keyNotice.isHidden = true
     let speedControls = NSStackView(views: [speed, speedValue])
     speedControls.spacing = 10
     speedValue.widthAnchor.constraint(equalToConstant: 42).isActive = true
@@ -182,7 +224,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     let header = NSStackView(views: [
       Self.section(nil, [Self.row(Self.label(String(localized: "Reading Speed")), speedControls)]),
       voiceUnavailable,
-      keyRow,
+      keyNotice,
     ])
     header.orientation = .vertical
     header.alignment = .leading
@@ -199,11 +241,29 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     let sections = SummaryAgent.allCases.compactMap { agent in
       agents[agent].map { controls in
         controls.voice.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
-        return Self.section(nil, [Self.row(Self.label(agent.name, bold: true), controls.manage),
-                                  Self.row(controls.read, controls.voice)])
+        return Self.section(agent.name, [Self.row(controls.read, controls.voice)])
       }
     }
     return Self.screen([shared] + sections + [summariesUnavailable])
+  }
+
+  /// The keys of the cloud voices and the connections of the agents.
+  private func makeAPIScreen() -> NSView {
+    let keyRows = CloudProvider.allCases.compactMap { provider in
+      keys[provider].map { controls in
+        let key = NSStackView(views: [controls.allowed, controls.allow, controls.edit])
+        key.spacing = 10
+        return Self.row(Self.label(provider.name), key)
+      }
+    }
+    let connections = SummaryAgent.allCases.compactMap { agent in
+      agents[agent].map { Self.row(Self.label(agent.name), $0.manage) }
+    }
+    return Self.screen([
+      Self.section(String(localized: "Keys of Cloud Voices"), keyRows),
+      Self.section(String(localized: "Agent Connections"), connections),
+      connectionsLocked,
+    ])
   }
 
   private static func checkbox(_ name: String) -> NSButton {

@@ -6,14 +6,14 @@
 
 - **Voices** in **Settings** scrolls as a whole, together with **Reading Speed**, and shows two voices in a row.
 - A star before the play button marks the default voice and replaces the **Voice** list. It does not depend on the checkbox, which only adds a voice to the random selection.
-- **Add Key** or **Edit** stands beside **OpenAI** and **Gemini**, and under it whether macOS lets Chytanka read the key. **Access needs allow** opens the request of macOS.
+- **API** is a new tab of **Settings** with the keys of **OpenAI** and **Gemini** and the connections of the agents, which moved there from **Voices** and **Agents**. Beside each key it says whether macOS lets Chytanka read it. **Access needs allow** opens the request of macOS.
 - Only the sessions you start yourself are read aloud. Reviewers and other sessions that an agent or a program starts stay silent. Reconnect Pi once for this.
 
 ### Українською
 
 - **Голоси** в **Налаштуваннях** прокручуються цілком, разом зі **Швидкістю читання**, і показують два голоси в рядку.
 - Зірочка перед кнопкою прослуховування позначає типовий голос і замінює список **Голос**. Вона не залежить від позначки, яка лише додає голос у випадковий вибір.
-- Біля **OpenAI** і **Gemini** є кнопка **Додати ключ** або **Змінити**, а під нею видно, чи дозволяє macOS Читанці читати ключ. **Доступ треба дозволити** відкриває запит macOS.
+- **API** - нова вкладка **Налаштувань** із ключами **OpenAI** та **Gemini** і підключеннями агентів, які переїхали туди з **Голосів** та **Агентів**. Біля кожного ключа видно, чи дозволяє macOS Читанці його читати. **Доступ треба дозволити** відкриває запит macOS.
 - Вголос читаються лише сесії, які запустили ви. Рецензенти й інші сесії, які запускає агент чи програма, мовчать. Для цього один раз підключіть Pi заново.
 
 ## v0.0.13

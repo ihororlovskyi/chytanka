@@ -31,15 +31,13 @@ extension AppDelegate {
   }
 
   func connectVoicesPane(_ window: SettingsWindow) {
-    window.onShowVoices = { [weak self] in
+    window.onShowKeys = { [weak self] in
       for provider in CloudProvider.allCases { self?.checkKey(of: provider) }
     }
     window.voicesPane.onInclude = { [weak self] in self?.setPooled($0, included: $1) }
     window.voicesPane.onPlay = { [weak self] in self?.toggleSample($0) }
     window.voicesPane.onStar = { [weak self] in self?.selectDefaultVoice($0) }
     window.voicesPane.onSetup = { _ in Self.showHolosFolder() }
-    window.voicesPane.onKey = { [weak self] in Self.provider(titled: $0).map { self?.setKey(of: $0) } }
-    window.voicesPane.onAllow = { [weak self] in Self.provider(titled: $0).map { self?.allowKey(of: $0) } }
   }
 
   func refreshVoicesPane(_ window: SettingsWindow) {
@@ -54,8 +52,8 @@ extension AppDelegate {
       let access = keys(of: provider).access
       groups.append(VoiceGroup(
         title: provider.name,
-        note: String(format: String(localized: "A sample sends one fixed sentence to %@ and uses API credits."), provider.name),
-        key: access,
+        note: String(format: access == .missing ? String(localized: "To use these voices, add a %@ key in API.")
+          : String(localized: "A sample sends one fixed sentence to %@ and uses API credits."), provider.name),
         voices: provider.voices.map { row($0.identifier, $0.name, category: $0.category, ready: access != .missing) }))
     }
     var holosGroup = VoiceGroup(title: Self.holosTitle, voices: holos.paths.voices.map { row($0.identifier, $0.name) })
@@ -105,8 +103,6 @@ extension AppDelegate {
   func dropFromPool(_ provider: CloudProvider) {
     voicePool.remove { CloudVoice(identifier: $0)?.provider == provider }
   }
-
-  private static func provider(titled title: String) -> CloudProvider? { CloudProvider.allCases.first { $0.name == title } }
 
   static func askForCloudPool(_ provider: CloudProvider) -> Bool {
     NSApp.activate(ignoringOtherApps: true)

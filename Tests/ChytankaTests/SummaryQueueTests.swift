@@ -817,19 +817,21 @@ final class SummaryQueueTests: XCTestCase {
     defer { rig.close() }
     rig.keychain.answerAlways(.denied)
     let window = openSettings(rig)
+    let allow = try XCTUnwrap(window.keys[.openAI]).allow
     window.show(.voices)
-    XCTAssertTrue(window.allowKey.isHiddenOrHasHiddenAncestor)
+    XCTAssertTrue(window.keyNotice.isHidden)
     let before = window.frame.height
     rig.app.readSummary(.claude, "Перший.")
     try await rig.wait { rig.manual.count == 1 }
     rig.finishManual()
-    try await rig.wait { !window.allowKey.isHiddenOrHasHiddenAncestor }
-    XCTAssertEqual(window.keyNotice.stringValue, "OpenAI key needs access. Summaries use a local voice for now.")
+    try await rig.wait { !window.keyNotice.isHidden }
+    XCTAssertEqual(window.keyNotice.stringValue, "OpenAI key needs access. Allow it in API. Summaries use a local voice for now.")
     XCTAssertEqual(window.frame.height, before, "the notice scrolls with the tab")
     XCTAssertEqual(rig.keychain.interactiveReads, 0)
     rig.keychain.answerAlways(.key("fake"))
-    window.allowKey.performClick(nil)
-    try await rig.wait { window.allowKey.isHiddenOrHasHiddenAncestor }
+    window.show(.api)
+    allow.performClick(nil)
+    try await rig.wait { allow.isHidden && window.keyNotice.isHidden }
     XCTAssertEqual(rig.keychain.interactiveReads, 1)
     XCTAssertEqual(rig.spoken.all, [], "the button sends nothing")
     // From now on the key is in memory and the cloud voice reads.
@@ -847,7 +849,8 @@ final class SummaryQueueTests: XCTestCase {
     rig.keychain.answerAlways(.denied)
     rig.keychain.holdInteractive()
     let window = openSettings(rig)
-    window.allowKey.target?.perform(window.allowKey.action, with: nil)
+    let allow = try XCTUnwrap(window.keys[.openAI]).allow
+    allow.target?.perform(allow.action, with: allow)
     try await rig.wait { rig.keychain.interactiveReads == 1 }
     rig.app.readSummary(.claude, "Перший.")
     rig.app.readSummary(.pi, "Другий.")
