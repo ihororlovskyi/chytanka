@@ -1,12 +1,13 @@
 #!/usr/bin/env sh
 # build-app.sh            build build/Chytanka.app
 # build-app.sh --archive  package a signed ZIP
-# build-app.sh --rc N     release candidate N of a clean commit in build/rc, nothing else
+# build-app.sh --rc N     release candidate N of a clean commit in build/rc, then its tests in a VM
 #
 # No form resets permissions: the installed copy has the same bundle id and would lose them.
 #
 # --rc signs with one certificate, so that macOS keeps the permissions between candidates.
 # CHYTANKA_SIGN_IDENTITY takes another one, or - for an ad-hoc signature.
+# On a Mac with the VMs of scripts/test-vm.py a candidate that did not pass there ends with an error.
 set -e
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -82,6 +83,17 @@ codesign --force --sign "$IDENTITY" "$APP"
 if [ "$MODE" = --rc ]; then
   codesign --verify --deep --strict "$APP"
   plutil -lint "$PLIST" >/dev/null
+  # The last line stays the path of the app.
+  if [ -d "${TART_HOME:-$HOME/.tart}/vms/sonoma-base" ]; then
+    STATUS=0
+    "$SCRIPT_DIR/test-vm.py" --candidate "$APP" >&2 || STATUS=$?
+    if [ "$STATUS" != 0 ]; then
+      echo "Built $APP, but its tests in a VM did not all pass (exit $STATUS). Do not install or release it." >&2
+      exit 1
+    fi
+  else
+    echo "NOT TESTED in a VM, see scripts/vm/README.md" >&2
+  fi
   echo "$APP"
   exit 0
 fi

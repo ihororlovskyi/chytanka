@@ -289,6 +289,7 @@ swift test
 node scripts/test-pi-events.mjs   # Node 24
 python3 scripts/test-pi.py       # Pi CLI, ізольована локальна модель
 ./scripts/build-app.sh   # prints the path to build/Chytanka.app
+./scripts/test-vm.py     # Tart: встановлення, оновлення й робота в чистій macOS, див. scripts/vm/README.md
 open build/Chytanka.app
 ```
 
