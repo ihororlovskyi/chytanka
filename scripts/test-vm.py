@@ -819,8 +819,11 @@ def prepare(args, output, work):
       except (Failed, subprocess.TimeoutExpired):
         with contextlib.suppress(subprocess.TimeoutExpired):
           tart("stop", READY, "--timeout", "20", timeout=90)
-        if READY not in machines() or machines()[READY]["State"] != "stopped":
-          print(f"{READY} still runs, stop it: tart stop {READY}", file=sys.stderr)
+        state = "unknown"
+        with contextlib.suppress(Refused, subprocess.TimeoutExpired):
+          state = machines().get(READY, {}).get("State", "unknown")
+        if state != "stopped":
+          print(f"{READY} was not stopped, its state is {state}. Stop it: tart stop {READY}", file=sys.stderr)
 
 
 def main():
