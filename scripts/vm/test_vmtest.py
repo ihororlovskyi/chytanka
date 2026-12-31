@@ -1,6 +1,8 @@
 """Checks that need no VM: python3 scripts/vm/test_vmtest.py"""
 import contextlib
 import json
+import importlib.machinery
+import importlib.util
 import io
 from pathlib import Path
 import plistlib
@@ -502,6 +504,11 @@ class RunTest(unittest.TestCase):
         else:
           with self.assertRaisesRegex(tartvm.Refused, "Another.app"):
             vmtest.unpack(archive, work)
+          loader = importlib.machinery.SourceFileLoader("test_vm_script", str(vmtest.ROOT / "scripts/test-vm.py"))
+          script = importlib.util.module_from_spec(importlib.util.spec_from_loader("test_vm_script", loader))
+          loader.exec_module(script)
+          with self.assertRaisesRegex(tartvm.Refused, "Another.app"):
+            script.build_candidate(str(archive), work)
 
   def test_only_the_ready_vm_may_leave_the_uninstall_out(self):
     vm, app = mock.Mock(), mock.Mock(cask="x")

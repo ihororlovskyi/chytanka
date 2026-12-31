@@ -684,10 +684,7 @@ def build_candidate(source, work):
     if result.returncode:
       raise Refused("build-app.sh: " + result.stderr.decode()[-2000:])
     archive = Path(result.stdout.decode().splitlines()[-1])
-  unpacked = work / "unpacked"
-  subprocess.run(["ditto", "-x", "-k", str(archive), str(unpacked)], check=True)
-  info = plistlib.loads((unpacked / "Chytanka.app/Contents/Info.plist").read_bytes())
-  return archive, info
+  return archive, vmtest.extract(archive, work)
 
 
 def test_copy(work):
