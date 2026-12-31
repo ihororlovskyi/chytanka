@@ -10,7 +10,7 @@ final class ReadingLogTests: XCTestCase {
     try log.append(source: "Pi", voice: "Lesya", characters: 8, resume: "pi --session a")
     let entries = try String(contentsOf: log.file, encoding: .utf8).components(separatedBy: "\n")
     XCTAssertEqual(entries.count, 3)
-    XCTAssertNotNil(entries[0].range(of: #"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d\d:\d\d\] Selection \| Lesya \| 7 characters$"#, options: .regularExpression))
+    XCTAssertNotNil(entries[0].range(of: #"^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (Z|[+-]\d\d:\d\d)\] Selection \| Lesya \| 7 characters$"#, options: .regularExpression))
     XCTAssertTrue(entries[1].hasSuffix("] Pi | Lesya | 8 characters | pi --session a"))
     func mode(_ url: URL) throws -> Int? { try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int }
     XCTAssertEqual(try mode(log.file), 0o600)
