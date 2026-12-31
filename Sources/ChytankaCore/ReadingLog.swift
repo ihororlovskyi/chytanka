@@ -9,7 +9,7 @@ public struct AgentSession: Equatable {
   public init?(id: String, folder: String?) {
     guard id.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", options: .regularExpression) != nil else { return nil }
     self.id = id
-    self.folder = folder.flatMap { $0.hasPrefix("/") && $0.rangeOfCharacter(from: .controlCharacters) == nil ? $0 : nil }
+    self.folder = folder.flatMap { $0.hasPrefix("/") && $0.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil ? $0 : nil }
   }
 
   public func resumeCommand(for agent: SummaryAgent) -> String {
@@ -52,7 +52,7 @@ public struct ReadingLog {
   }
 
   public func append(source: String, voice: String, characters: Int, resume: String? = nil, at date: Date = Date()) throws {
-    let line = (["[\(Self.dateFormat().string(from: date))] \(source)", voice, "\(characters) characters"] + [resume].compactMap { $0 })
+    let line = (["[\(Self.dateFormat().string(from: date))] \(source)", Self.escaped(voice), "\(characters) characters"] + [resume].compactMap { $0 })
       .joined(separator: " | ")
     try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
                                             attributes: [.posixPermissions: 0o700])
@@ -68,7 +68,7 @@ public struct ReadingLog {
     // A line cut by the limit does not start with a date, so it is left out as well.
     try? handle.seek(toOffset: size > Self.shownBytes ? size - Self.shownBytes : 0)
     guard let data = try? handle.readToEnd(),
-          let line = try? NSRegularExpression(pattern: #"^\[([^\]]+)\] (.+?) \| (.+?) \| (\d+) characters(?: \| (.+))?$"#)
+          let line = try? NSRegularExpression(pattern: #"^\[([^\]]+)\] (.+?) \| (.*?) \| (\d+) characters(?: \| (.+))?$"#)
     else { return [] }
     let format = Self.dateFormat()
     return String(decoding: data, as: UTF8.self).split(separator: "\n").reversed().compactMap { part in
@@ -77,12 +77,24 @@ public struct ReadingLog {
       func field(_ index: Int) -> String? { Range(match.range(at: index), in: text).map { String(text[$0]) } }
       guard let date = field(1).flatMap(format.date), let source = field(2), let voice = field(3),
             let characters = field(4).flatMap({ Int($0) }) else { return nil }
-      return Entry(date: date, source: source, voice: voice, characters: characters, resume: field(5))
+      return Entry(date: date, source: source, voice: Self.unescaped(voice), characters: characters, resume: field(5))
     }
   }
 
   public func clear() throws {
     try FileManager.default.removeItem(at: file)
+  }
+
+  /// The user names a personal voice, so the name can hold the separator or a line break.
+  private static func escaped(_ name: String) -> String {
+    let special = CharacterSet(charactersIn: "\\|").union(.controlCharacters).union(.newlines)
+    return name.unicodeScalars.map { special.contains($0) ? "\\u{\(String($0.value, radix: 16))}" : String($0) }.joined()
+  }
+
+  private static func unescaped(_ name: String) -> String {
+    name.replacing(#/\\u\{([0-9a-f]{1,6})\}/#) { match in
+      UInt32(match.1, radix: 16).flatMap(Unicode.Scalar.init).map { String($0) } ?? String(match.0)
+    }
   }
 
   private static func dateFormat() -> DateFormatter {

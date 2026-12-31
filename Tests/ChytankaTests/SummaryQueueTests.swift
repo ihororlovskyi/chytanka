@@ -706,6 +706,93 @@ final class SummaryQueueTests: XCTestCase {
     }
   }
 
+  /// One line per summary, whichever voices read it.
+  @MainActor
+  func testASummaryIsLoggedOnceWithTheVoicesThatReadIt() async throws {
+    let local = Speaker.title(of: try XCTUnwrap(Speaker.ukrainianVoices().first, "Requires a Ukrainian system voice"))
+    let cloud = "OpenAI · Marin (AI)"
+    func log(_ rig: Rig) -> ReadingLog {
+      let log = ReadingLog(file: FileManager.default.temporaryDirectory.appendingPathComponent(rig.suite + "/reading.log"))
+      rig.app.readingLog = log
+      addTeardownBlock { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
+      return log
+    }
+    func lines(_ log: ReadingLog) -> [String] {
+      log.entries().reversed().map { "\($0.source) | \($0.voice) | \($0.characters) | \($0.resume ?? "")" }
+    }
+
+    // The cloud never answers: only the local voice is named.
+    let silent = try Rig(locked: true)
+    defer { silent.close() }
+    silent.keychain.answerAlways(.missing)
+    let silentLog = log(silent)
+    silent.app.identify("hash", try XCTUnwrap(AgentSession(id: "a-1", folder: "/tmp")))
+    silent.app.readSummary(.claude, "Перший.", session: "hash")
+    try await silent.wait { silent.manual.count == 1 }
+    silent.finishManual()
+    try await silent.wait { !silentLog.entries().isEmpty }
+    try await silent.settle()
+    XCTAssertEqual(lines(silentLog), ["Claude Code (no key) | \(local) | 7 | cd '/tmp' && claude --resume a-1"])
+
+    // The cloud reads one sentence and fails in the second.
+    let rig = try Rig()
+    defer { rig.close() }
+    let rigLog = log(rig)
+    rig.app.readSummary(.claude, "Перше речення. Друге речення.")
+    try await rig.wait { rig.players.count == 1 }
+    rig.finish()
+    try await rig.wait { rig.players.count == 2 }
+    rig.finish(success: false)
+    try await rig.wait { rig.manual.count == 1 }
+    rig.finishManual()
+    try await rig.wait { !rigLog.entries().isEmpty }
+    // The cloud reads everything, then a reading is stopped, then one ends because the app quits.
+    rig.app.readSummary(.codex, "Другий.")
+    try await rig.wait { rig.players.count == 3 }
+    rig.finish()
+    try await rig.wait { rigLog.entries().count == 2 }
+    rig.app.readSummary(.pi, "Третій.")
+    try await rig.wait { rig.players.count == 4 }
+    rig.press("Stop")
+    rig.stopped()
+    try await rig.wait { rigLog.entries().count == 3 }
+    rig.app.readSummary(.pi, "Четвертий.")
+    try await rig.wait { rig.players.count == 5 }
+    rig.app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+    XCTAssertEqual(lines(rigLog), [
+      "Claude Code (cloud failed) | \(cloud), \(local) | 29 | ",
+      "Codex CLI | \(cloud) | 7 | ",
+      "Pi | \(cloud) | 7 | ",
+      "Pi | \(cloud) | 10 | ",
+    ])
+  }
+
+  /// A summary keeps the folder it came from, whatever the session does while it waits.
+  @MainActor
+  func testAWaitingSummaryKeepsItsResumeCommand() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    let log = ReadingLog(file: FileManager.default.temporaryDirectory.appendingPathComponent(rig.suite + "/reading.log"))
+    defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
+    rig.app.readingLog = log
+    for folder in ["/tmp/a", "/tmp/b", "/tmp/c"] {
+      rig.app.identify("hash", try XCTUnwrap(AgentSession(id: "s-1", folder: folder)))
+      rig.app.readSummary(.codex, folder, session: "hash")
+    }
+    rig.app.identify("other", try XCTUnwrap(AgentSession(id: "s-2", folder: "/tmp/d")))
+    rig.app.readSummary(.codex, "/tmp/d", session: "other")
+    rig.app.endSession("hash")
+    for number in 1...4 {
+      try await rig.wait { rig.players.count == number }
+      rig.finish()
+      try await rig.wait { log.entries().count == number }
+    }
+    XCTAssertEqual(log.entries().reversed().map(\.resume), [
+      "cd '/tmp/a' && codex resume s-1", "cd '/tmp/b' && codex resume s-1",
+      "cd '/tmp/c' && codex resume s-1", "cd '/tmp/d' && codex resume s-2",
+    ])
+  }
+
   @MainActor
   func testSettingsSaysSoAndOnlyItsButtonAsks() async throws {
     let rig = try Rig(locked: true)

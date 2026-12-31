@@ -24,7 +24,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private let audio: @Sendable (String, CloudVoice, Bool) async throws -> Data
   private let startLimit: @Sendable () async throws -> Void
   /// Whether any audio of the current reading has started.
-  private var hasSounded = false
+  private(set) var hasSounded = false
   /// How many cloud sentences of the current reading were heard to the end.
   private(set) var finishedSentences = 0
   private let startPlayer: (AVAudioPlayer) -> Bool

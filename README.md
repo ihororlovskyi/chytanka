@@ -217,6 +217,7 @@ status line settings, and refuses ambiguous reader commands. Keep the hidden
 Each reading adds one line to `~/Library/Logs/Chytanka/reading.log`: the date and time, the source, the voice and the
 number of characters. The text itself is never written there. An agent summary also gets the command that opens its
 session again, such as `claude --resume …`, `codex resume …` or `pi --session …`, with the folder of the session.
+When a cloud voice fails and the local one goes on, the line names the voices that read and the reason.
 The file stays on your Mac, and only your account can read it. **Settings… → Log** shows the latest readings, copies the
 command of a session and clears the log.
 

@@ -42,12 +42,28 @@ final class ReadingLogTests: XCTestCase {
     XCTAssertEqual(log.entries(), [])
   }
 
+  /// The user names a personal voice in another app, so the name can hold anything.
+  func testAnyVoiceNameKeepsItsLineReadable() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let log = ReadingLog(file: folder.appendingPathComponent("reading.log"))
+    let names = ["Мій голос", "a | b", "a | 5 characters | c", "a\nb", "a\r\nb", "a\u{2028}b\u{85}c", "a\\u{7c}b\\", "|", "\u{301}a", ""]
+    for name in names { try log.append(source: "Pi", voice: name, characters: 8, resume: "pi --session a") }
+    let text = try String(contentsOf: log.file, encoding: .utf8)
+    XCTAssertEqual(text.unicodeScalars.filter { CharacterSet.newlines.contains($0) }.count, names.count)
+    let entries = Array(log.entries().reversed())
+    XCTAssertEqual(entries.map { Array($0.voice.unicodeScalars) }, names.map { Array($0.unicodeScalars) })
+    XCTAssertTrue(entries.allSatisfy { $0.source == "Pi" && $0.characters == 8 && $0.resume == "pi --session a" })
+  }
+
   func testResumeCommands() throws {
     let session = try XCTUnwrap(AgentSession(id: "0a-1", folder: "/tmp/a b"))
     XCTAssertEqual(SummaryAgent.allCases.map(session.resumeCommand),
                    ["claude --resume 0a-1", "codex resume 0a-1", "pi --session 0a-1"].map { "cd '/tmp/a b' && " + $0 })
     // Only a plain id may become a part of a command. A strange folder is left out.
     for id in ["", "a b", "a;b", "$(a)", "-a", "a\n"] { XCTAssertNil(AgentSession(id: id, folder: nil), id) }
-    XCTAssertEqual(AgentSession(id: "a", folder: "/tmp/\nx")?.resumeCommand(for: .codex), "codex resume a")
+    for folder in ["/tmp/\nx", "/tmp/\u{2028}x"] {
+      XCTAssertEqual(AgentSession(id: "a", folder: folder)?.resumeCommand(for: .codex), "codex resume a")
+    }
   }
 }
