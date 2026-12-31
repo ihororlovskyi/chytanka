@@ -1,5 +1,5 @@
 """What the tests have to know about Chytanka: its names, its VM, and how it shows that macOS lets it work."""
-from auth import ask_person, forget_privacy, needs_person
+from auth import ask_person, forget_privacy, needs_person, show_question
 from sound import SoundVM
 from tartvm import Failed
 
@@ -91,6 +91,16 @@ class App:
       self.quit()
       forget_privacy(self.vm, self.bundle)
     return self.authorize()
+
+  def for_person(self):
+    """In a window: the question of macOS stays open."""
+    if not self.trusted():
+      self.quit()
+      forget_privacy(self.vm, self.bundle)
+      self.open()
+      show_question(self.vm, self.name, "Accessibility")
+      needs_person(self.name, self.PERMISSIONS)
+    return self.ALLOWED
 
   def settings(self):
     self.open()

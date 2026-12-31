@@ -41,7 +41,8 @@ scripts/vm-test.sh prepare --candidate <path>  # once: a person allows this buil
 scripts/vm-test.sh run --profile ready      # starts from that VM instead of the clean one
 ```
 
-`open` leaves the VM running and prints the command that stops and deletes it. `prepare` keeps a stopped VM. Every other command
+`open` leaves the VM running, with the question of macOS about Accessibility open in its window, and prints the command that
+stops and deletes it. When macOS wants an approval of Launch at Login, the page for it is open. `prepare` keeps a stopped VM. Every other command
 deletes its VM, also after a failure or Control-C.
 
 `--profile ready` tests an update, a restart and an uninstall sooner. Its result is at best `INCOMPLETE`, because the installation

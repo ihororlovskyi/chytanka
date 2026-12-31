@@ -26,6 +26,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
 import signing  # noqa: E402
+from auth import ask_person  # noqa: E402
 from sound import heard  # noqa: E402
 from tartvm import Failed, NotApplicable, Refused, Report, Skipped, VM, check_host, fingerprint, machines, tart  # noqa: E402
 
@@ -36,7 +37,6 @@ CASK = "ihororlovskyi/tap/chytanka"
 READY = "chytanka-ready"
 GATEKEEPER = "com.apple.coreservices.uiagent"
 PERMISSION = "com.apple.accessibility.universalAccessAuthWarn"
-SETTINGS = "com.apple.systempreferences"
 ESCAPE, KEY_A = 53, 0
 SHORT = "Перевірка номер {}. Синтетичний текст."
 LONG = ("Перевірка номер {}. Це синтетичний текст без приватних даних. Він навмисно довгий, щоб під час читання "
@@ -414,10 +414,10 @@ def upgrade(vm, app, archive, version):
   return "brew upgrade" + (", which waits at the Gatekeeper warning until the user closes it" if running else "")
 
 
-def place(vm, app, archive, info):
+def place(vm, app, archive, updated):
   """The candidate is there, whether or not brew sees a newer version in it. Its functions are tested either way."""
-  if app.info() == info:
-    return "by the update"
+  if updated:
+    return "by the update, for which brew checked the sum of the archive"
   vm.run("pkill -x chytanka", check=False)
   vm.wait_for("the app quits", lambda: not app.running())
   path = vm.put(archive, "candidate.zip")
@@ -720,7 +720,8 @@ def run(args, output, work):
     if report.result("stable-restart") == "passed":
       before = plistlib.loads(vm.run(f"defaults export {BUNDLE} -").stdout)
     report.check("candidate-update", "candidate: update with Homebrew", lambda: upgrade(vm, app, archive, version), ["stable-install"])
-    report.check("candidate-install", "candidate: installed", lambda: place(vm, app, archive, info), ["stable-install"])
+    report.check("candidate-install", "candidate: installed", lambda: place(
+      vm, app, archive, report.result("candidate-update") == "passed"), ["stable-install"])
     commit = full_commit(info.get("AppCommit", "unknown"))
     facts["candidate full commit"] = commit
     report.check("candidate-version", "candidate: version and commit",
@@ -775,32 +776,33 @@ def prepare(args, output, work):
     vm.start()
     path = vm.put(archive, "candidate.zip")
     vm.run(f"ditto -x -k {path} /Applications && open {APP}")
-    vm.press(PERMISSION, "AXButton", "Open System Settings")
-    vm.press(SETTINGS, "AXCheckBox", "Chytanka_Toggle", 60)
-    print("In the window of the VM type the password of its user and choose Modify Settings. Waiting 60 minutes.", flush=True)
-    query = ("sudo -n sqlite3 -readonly '/Library/Application Support/com.apple.TCC/TCC.db' \"select auth_value from access "
-             f"where service='kTCCServiceAccessibility' and client='{BUNDLE}'\"")
-    vm.wait_for("Accessibility is allowed", lambda: vm.run(query).text == "2", 3600)
-    allowed = True
-    vm.screenshot("allowed")
+    vm.wait_element(PERMISSION, "AXButton", "Open System Settings")
+    ask_person(vm, "Chytanka", "Accessibility")
     app.quit()
     since = app.mark()
     vm.run(f"open {APP}")
-    app.wait_log(since, "accessibility trusted: true")
+    if not app.wait_log(since, "launched, accessibility trusted").endswith("true"):
+      raise Skipped("the person did not allow Accessibility")
+    allowed = True
+    vm.screenshot("allowed")
     app.quit()
     vm.shut_down()
     print(f"{READY} is ready.")
     return 0
+  except Skipped as reason:
+    print(f"NOT READY: {reason}", file=sys.stderr)
+    return 3
   finally:
-    # Once the password was typed the VM is worth keeping, whatever fails after it. It must not keep a place, though.
+    # Once a person has allowed the app the VM is worth keeping, whatever fails after it. It must not keep a place, though.
     if not allowed:
       vm.destroy()
     elif not vm.stopped():
-      print(f"Stopping {READY}", file=sys.stderr)
       try:
         vm.shut_down()
       except (Failed, subprocess.TimeoutExpired):
-        tart("stop", READY, "--timeout", "20", timeout=90)
+        stopped = tart("stop", READY, "--timeout", "20", timeout=90)
+        if stopped.returncode:
+          print(f"{READY} still runs, stop it: tart stop {READY}", file=sys.stderr)
 
 
 def main():

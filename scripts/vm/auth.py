@@ -18,8 +18,8 @@ def needs_person(name, permissions):
                 "answer: scripts/vm/README.md, Permissions")
 
 
-def ask_person(vm, name, permission):
-  """The question of macOS about one switch, open in the window of the VM. The app must have asked before."""
+def show_question(vm, name, permission):
+  """Opens the question of macOS about one switch in the window of the VM. The app must have asked before."""
   if vm.element(REQUEST, "AXButton", "Open System Settings"):
     vm.press(REQUEST, "AXButton", "Open System Settings")
     time.sleep(1)
@@ -27,24 +27,32 @@ def ask_person(vm, name, permission):
   time.sleep(1.5)
   vm.run(f"open 'x-apple.systempreferences:com.apple.preference.security?{PANES[permission]}'")
   switch = name + "_Toggle"
-  if vm.wait_element(SETTINGS, "AXCheckBox", switch, 30)["value"] != "1":
-    time.sleep(1)
-    vm.press(SETTINGS, "AXCheckBox", switch)
-    time.sleep(3)
-    question = lambda: vm.element(SETTINGS, "AXButton", "Modify Settings")
-    if question():
-      vm.screenshot("question-" + permission.lower().replace(" ", "-"))
-      print(f"The window of the VM {vm.name} asks whether {name} may have {permission}. Type the password of the user of the VM "
-            f"there (TART_USER_PASSWORD of .env/.env, never the one of this Mac) and choose Modify Settings. Waiting {ANSWER // 60} "
-            "minutes.", flush=True)
-      try:
-        # Twice, because a window that is just being drawn can be missing for a moment.
-        vm.wait_for("the answer of a person", lambda: not question() and not time.sleep(2) and not question(), ANSWER)
-      except Failed:
-        raise Skipped(f"nobody answered whether {name} may have {permission}")
-      time.sleep(2)
-    if vm.element(SETTINGS, "AXButton", "Later"):
-      vm.press(SETTINGS, "AXButton", "Later")
+  if vm.wait_element(SETTINGS, "AXCheckBox", switch, 30)["value"] == "1":
+    return False
+  time.sleep(1)
+  vm.press(SETTINGS, "AXCheckBox", switch)
+  time.sleep(3)
+  if not vm.element(SETTINGS, "AXButton", "Modify Settings"):
+    return False
+  vm.screenshot("question-" + permission.lower().replace(" ", "-"))
+  print(f"The window of the VM {vm.name} asks whether {name} may have {permission}. Type the password of the user of the VM "
+        "there (TART_USER_PASSWORD of .env/.env, never the one of this Mac) and choose Modify Settings.", flush=True)
+  return True
+
+
+def ask_person(vm, name, permission):
+  """The same, and waits for the answer. Whether the app has the permission then, only the app can say."""
+  question = lambda: vm.element(SETTINGS, "AXButton", "Modify Settings")
+  if show_question(vm, name, permission):
+    print(f"Waiting {ANSWER // 60} minutes.", flush=True)
+    try:
+      # Twice, because a window that is just being drawn can be missing for a moment.
+      vm.wait_for("the answer of a person", lambda: not question() and not time.sleep(2) and not question(), ANSWER)
+    except Failed:
+      raise Skipped(f"nobody answered whether {name} may have {permission}")
+    time.sleep(2)
+  if vm.element(SETTINGS, "AXButton", "Later"):
+    vm.press(SETTINGS, "AXButton", "Later")
   vm.run("killall 'System Settings'", check=False)
 
 
