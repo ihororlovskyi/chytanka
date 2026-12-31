@@ -232,9 +232,9 @@ final class AgentSummariesTests: XCTestCase {
       } else {
         // A stand-in for Codex that starts the hook: only the command line counts.
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = ["-c", "exec -a codex /bin/bash \"$@\"", "-"] + parent
+        process.arguments = ["-c", "exec -a \"$0\" /bin/bash run", (["codex"] + parent).joined(separator: " ")]
         try "\(command.map { "'\($0)'" }.joined(separator: " ")); exit 0\n"
-          .write(to: home.appendingPathComponent(parent[0]), atomically: true, encoding: .utf8)
+          .write(to: home.appendingPathComponent("run"), atomically: true, encoding: .utf8)
       }
       process.currentDirectoryURL = home
       process.environment = environment.merging(["HOME": home.path]) { $1 }
@@ -256,7 +256,9 @@ final class AgentSummariesTests: XCTestCase {
       ("claude-summary", ["CLAUDE_CODE_ENTRYPOINT": "sdk-py"], [], false),
       ("codex", [:], [], true),
       ("codex", [:], ["resume"], true),
+      ("codex", [:], ["-m", "exec", "resume"], true),
       ("codex", [:], ["exec"], false),
+      ("codex", [:], ["--profile", "default", "--search", "-c", "a=b", "exec"], false),
       ("codex", ["CLAUDECODE": "1"], [], false),
       ("codex", ["CODEX_THREAD_ID": "outer"], [], false),
     ]

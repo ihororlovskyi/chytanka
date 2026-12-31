@@ -37,7 +37,7 @@ export default function chytanka(pi: ExtensionAPI) {
     enabled = false;
     final = undefined;
     // Another agent or a program started this session, such as a reviewer. Only the user's own are read.
-    if (process.env.CLAUDECODE || process.env.CODEX_THREAD_ID || ctx.hasUI === false) return;
+    if (process.env.CLAUDECODE || process.env.CODEX_THREAD_ID || ctx.mode !== "tui") return;
     try {
       const output = await send("pi-prompt", { hook_event_name: "UserPromptSubmit", mark: true });
       const instruction = JSON.parse(output).hookSpecificOutput.additionalContext;

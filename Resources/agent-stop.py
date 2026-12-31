@@ -72,6 +72,23 @@ def lesya_enabled():
     return False
 
 
+# Options of Codex before its command that take a value.
+CODEX_VALUES = {"-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env", "--env", "-i",
+                "--image", "-m", "--model", "--local-provider", "-p", "--profile", "-s", "--sandbox", "-C", "--cd",
+                "--add-dir", "-a", "--ask-for-approval"}
+
+
+def codex_command(arguments):
+  """The first argument that is neither an option nor its value: a command, or the prompt of the user."""
+  arguments = iter(arguments)
+  for argument in arguments:
+    if not argument.startswith("-"):
+      return argument
+    if argument in CODEX_VALUES:
+      next(arguments, None)
+  return None
+
+
 def runs_codex_exec():
   # The agent that starts "codex exec" may clear the environment, but not the command line.
   try:
@@ -87,7 +104,7 @@ def runs_codex_exec():
   for _ in range(2):
     pid, command = processes.get(pid, ("", ""))
     if re.match(r"(\S*/)?codex(\s|$)", command):
-      return re.match(r"\S+\s+(exec|e|review)(\s|$)", command) is not None
+      return codex_command(command.split()[1:]) in ("exec", "e", "review")
   return False
 
 
