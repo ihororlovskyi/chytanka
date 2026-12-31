@@ -395,11 +395,15 @@ def check_kept(vm, before):
 
 
 def uninstall(vm, app):
-  vm.run(f"HOMEBREW_NO_AUTO_UPDATE=1 brew uninstall --zap --cask {CASK}", timeout=180)
+  output = vm.run(f"HOMEBREW_NO_AUTO_UPDATE=1 brew uninstall --zap --cask {CASK}", timeout=180).text
   if app.running() or vm.run(f"test -e {APP}", check=False).returncode == 0:
     raise Failed("the app is still there")
-  if vm.run(f"defaults read {BUNDLE}", check=False).returncode == 0:
-    raise Failed("the settings are still there")
+  # macOS keeps settings in memory and can forget them a moment after their file is gone.
+  try:
+    vm.wait_for("no settings", lambda: vm.run(f"defaults read {BUNDLE}", check=False).returncode, 10)
+  except Failed:
+    state = vm.run(f"ls -la ~/Library/Preferences/{BUNDLE}.plist; defaults read {BUNDLE}", check=False).text
+    raise Failed(f"the settings are still there\n{state}\n{output}")
   left = vm.run("for f in ~/.chytanka ~/Library/Logs/Chytanka; do test -e $f && echo $f; done", check=False).text.split()
   return "app and settings removed" + (", left behind: " + ", ".join(left) if left else "")
 
