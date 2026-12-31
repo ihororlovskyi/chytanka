@@ -319,6 +319,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     activeCloudVoice = nil
     currentUtterance = nil
     speechStarted = false
+    spokenRange = NSRange(location: 0, length: 0)
     watchSpeech()
     synthesizer.stopSpeaking(at: .immediate)
     cloudPlayer?.stop()
@@ -381,7 +382,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
                                      utterance: AVSpeechUtterance) {
     Task { @MainActor [weak self, weak utterance] in
       guard let self, let utterance, self.currentUtterance === utterance else { return }
-      self.spokenRange = range
+      // These calls can arrive out of order, also before didStart.
+      if NSMaxRange(range) > NSMaxRange(self.spokenRange) { self.spokenRange = range }
       self.watchSpeech()
     }
   }
@@ -390,7 +392,6 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     Task { @MainActor [weak self, weak utterance] in
       guard let self, let utterance, self.currentUtterance === utterance else { return }
       self.speechStarted = true
-      self.spokenRange = NSRange(location: 0, length: 0)
       if self.isPaused && !self.pausedSpeech {
         self.pausedSpeech = self.pauseSpeech(self.synthesizer)
         if !self.pausedSpeech { self.releasePause(); self.onActivityChange?() }
@@ -418,6 +419,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private func endUtterance(success: Bool) {
     pausedSpeech = false
     speechStarted = false
+    spokenRange = NSRange(location: 0, length: 0)
     if readingTask == nil {
       releasePause()
       completed = success

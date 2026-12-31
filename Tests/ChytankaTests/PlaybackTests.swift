@@ -199,6 +199,25 @@ extension PlaybackTests {
   }
 
   @MainActor
+  func testWordsReportedOutOfOrderStillComplete() async throws {
+    var pending: (AVSpeechSynthesizer, AVSpeechUtterance)?
+    let quiet = Quiet()
+    let speaker = Speaker(enqueue: { pending = ($0, $1) }, quietLimit: { try await quiet.wait($0) })
+    speaker.speak("Раз два.", voiceIdentifier: nil, speed: .normal)
+    let next = try XCTUnwrap(pending)
+    speaker.speechSynthesizer(next.0, willSpeakRangeOfSpeechString: NSRange(location: 4, length: 4), utterance: next.1)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(quiet.asked.isEmpty)
+    speaker.speechSynthesizer(next.0, didStart: next.1)
+    try await wait { quiet.asked.count == 1 }
+    speaker.speechSynthesizer(next.0, willSpeakRangeOfSpeechString: NSRange(location: 0, length: 3), utterance: next.1)
+    try await wait { quiet.asked.count == 2 }
+    quiet.pass()
+    try await wait { !speaker.isSpeaking }
+    XCTAssertTrue(speaker.completed)
+  }
+
+  @MainActor
   func testSpeechThatStopsInTheMiddleIsNotComplete() async throws {
     var pending: (AVSpeechSynthesizer, AVSpeechUtterance)?
     let quiet = Quiet()
