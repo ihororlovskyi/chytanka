@@ -11,6 +11,7 @@
 - **Log** is a new tab of **Settings** with the latest readings. It copies the command that resumes a session, shows the file in Finder and clears the log.
 - The sign `♆` of the **Chytanka Symbols** font is one cell wide, so selecting the text beside it in a terminal no longer hides a part of it. Install the font from the app again to get it.
 - In a selection the sign `♆` is read as «Читанка».
+- When macOS speaks the whole text but never reports the end, Chytanka now ends the reading by itself. Before, the icon kept showing a reading until you pressed **Stop**.
 
 ### Українською
 
@@ -21,6 +22,7 @@
 - **Журнал** - нова вкладка **Налаштувань** з останніми читаннями. Вона копіює команду, що продовжує сесію, показує файл у Finder і очищає журнал.
 - Знак `♆` у шрифті **Chytanka Symbols** має ширину однієї клітинки, тому виділення тексту поруч у терміналі більше не ховає його частину. Щоб отримати зміну, установіть шрифт із програми ще раз.
 - У виділеному тексті знак `♆` читається як «Читанка».
+- Коли macOS вимовляє весь текст, але не повідомляє про кінець, Читанка тепер завершує читання сама. Раніше піктограма показувала читання, доки ви не натиснете **Зупинити**.
 
 ## v0.0.12
 
