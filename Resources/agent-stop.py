@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import socket
 import stat
+import subprocess
 import sys
 import time
 
@@ -71,12 +72,44 @@ def lesya_enabled():
     return False
 
 
+def runs_codex_exec():
+  # The agent that starts "codex exec" may clear the environment, but not the command line.
+  try:
+    lines = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,args="], capture_output=True, timeout=1).stdout
+  except (OSError, subprocess.SubprocessError):
+    return False
+  processes = {}
+  for line in lines.decode(errors="replace").splitlines():
+    pid, parent, command = (line.split(None, 2) + ["", "", ""])[:3]
+    processes[pid] = (parent, command)
+  pid = str(os.getppid())
+  # Codex starts the hook itself or through a shell.
+  for _ in range(2):
+    pid, command = processes.get(pid, ("", ""))
+    if re.match(r"(\S*/)?codex(\s|$)", command):
+      return re.match(r"\S+\s+(exec|e|review)(\s|$)", command) is not None
+  return False
+
+
+def by_user(mode):
+  """False for a session that an agent or a program started, such as a reviewer. Only the user's own are read."""
+  if source(mode) == 1:
+    # "claude -p" and the Agent SDK. Claude Code sets it for its hooks in every session.
+    return not os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")
+  if source(mode) == 2:
+    # Commands that Claude Code or Codex run get these names, a terminal of the user has none.
+    return not any(name in os.environ for name in ("CLAUDECODE", "CODEX_THREAD_ID")) and not runs_codex_exec()
+  # The extension of Pi asks nothing in such a session.
+  return True
+
+
 def instructions(mode, mark=True):
   own = MARK if mark else CHYTANKA
   labels = []
-  if enabled(mode):
+  own_session = by_user(mode)
+  if own_session and enabled(mode):
     labels.append(own)
-  if mode == "claude-parallel" and lesya_enabled():
+  if own_session and mode == "claude-parallel" and lesya_enabled():
     labels.append(LESYA)
   text = ("Стан озвучування для цього запиту замінює попередні вказівки про голосові підсумки. "
           "Дай звичайну повну відповідь. ")
@@ -207,6 +240,9 @@ def deliver(event, mode):
     # Claude Code has no turn id. Its prompt_id keeps equal replies to two prompts apart. A
     # version too old to send one still treats an equal reply within a minute as a repeat.
     turn = str(event.get("prompt_id") or "") + "\0" + reply
+  # A hook of Claude Code and Codex always names the folder. A script that only borrows the voice does not.
+  if mode != "pi" and not isinstance(event.get("cwd"), str) or not by_user(mode):
+    return
   body = paragraph_text(reply, mode)
   text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", body)
   text = re.sub(r"https?://\S+|`[^`]*`", "", text)

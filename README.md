@@ -204,6 +204,9 @@ so you can tell the summaries apart. They wait while you read a selection or whi
 paused. **Stop** and **Control-Escape** end the current summary and
 drop the waiting ones. **Escape** pauses and keeps them. Turning **Agent Summaries** off does the same and leaves
 your own reading alone. Turning off one agent removes only its summaries.
+
+Only the sessions you start yourself are read. A session that another agent or a program starts, such as a reviewer
+run with `claude -p`, `codex exec` or `pi -p`, stays silent. Reconnect Pi after the update to v0.0.14 for this.
 The app ignores events while closed, disabled or missing a voice. Within 60
 seconds it ignores a repeated delivery of the same reply.
 

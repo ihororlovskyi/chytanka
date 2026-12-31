@@ -50,10 +50,12 @@ def smoke(home, server, listener):
     listener.bind(str(home / ".chytanka/agent.sock"))
     listener.settimeout(0.1)
     server.prompts = []
-    for enabled, reply, expected in [
-        (True, "Answer.\n\n" + LABEL + " Тест.", ["Тест."]),
-        (True, "Unmarked answer.", []),
-        (False, LABEL + " Вимкнено.", []),
+    # A program runs "pi -p", so its session is not read. RPC has the user interface of the user.
+    for printed, enabled, reply, expected in [
+        (False, True, "Answer.\n\n" + LABEL + " Тест.", ["Тест."]),
+        (False, True, "Unmarked answer.", []),
+        (False, False, LABEL + " Вимкнено.", []),
+        (True, True, LABEL + " Рецензент.", []),
     ]:
         server.reply = reply
         messages = []
@@ -78,15 +80,27 @@ def smoke(home, server, listener):
         thread = threading.Thread(target=receive)
         thread.start()
         try:
-            subprocess.run([shutil.which("pi"), "--no-session", "--no-tools", "--no-skills",
-                            "--no-context-files", "--model", "localtest/test", "-p", "Synthetic test."],
-                           cwd=home, env=env, timeout=25, check=True, stdout=subprocess.DEVNULL)
+            command = [shutil.which("pi"), "--no-session", "--no-tools", "--no-skills",
+                       "--no-context-files", "--model", "localtest/test"]
+            if printed:
+                subprocess.run([*command, "-p", "Synthetic test."], cwd=home, env=env, timeout=25, check=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            else:
+                with subprocess.Popen([*command, "--mode", "rpc"], cwd=home, env=env, text=True,
+                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+                    timer = threading.Timer(25, process.kill)
+                    timer.start()
+                    print(json.dumps({"type": "prompt", "message": "Synthetic test."}), file=process.stdin, flush=True)
+                    assert any(json.loads(line).get("type") == "agent_settled" for line in process.stdout)
+                    process.stdin.close()
+                    process.wait()
+                    timer.cancel()
         finally:
             done.set()
             thread.join()
-        assert server.prompts.pop() == enabled
+        assert server.prompts.pop() == (enabled and not printed)
         assert messages == [(3, text) for text in expected], messages
-        print("Pi enabled:", enabled, "summaries:", len(messages))
+        print("Pi enabled:", enabled, "print mode:", printed, "summaries:", len(messages))
 
 
 if __name__ == "__main__":

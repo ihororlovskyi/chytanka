@@ -1116,7 +1116,7 @@ final class SummaryQueueTests: XCTestCase {
       process.standardOutput = FileHandle.nullDevice
       let data = try JSONSerialization.data(withJSONObject: [
         "hook_event_name": "Stop", "session_id": mode, "turn_id": turn, "prompt_id": turn,
-        "last_assistant_message": "Підсумок для Читанки: " + text,
+        "last_assistant_message": "Підсумок для Читанки: " + text, "cwd": home.path,
       ])
       try process.run()
       input.fileHandleForWriting.write(data)
@@ -1177,7 +1177,7 @@ final class SummaryQueueTests: XCTestCase {
     process.standardInput = input
     try process.run()
     input.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: [
-      "hook_event_name": "Stop", "session_id": "s",
+      "hook_event_name": "Stop", "session_id": "s", "cwd": home.path,
       "last_assistant_message": "Підсумок для Читанки: " + String(repeating: "слово ", count: 90),
     ]))
     try input.fileHandleForWriting.close()

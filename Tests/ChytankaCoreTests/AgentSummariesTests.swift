@@ -206,6 +206,74 @@ final class AgentSummariesTests: XCTestCase {
     XCTAssertTrue(summaries[.codex] && !summaries[.claude])
   }
 
+  /// A reviewer or another helper that an agent starts reads nothing aloud. The user's own session does.
+  @MainActor
+  func testOnlySessionsOfTheUserAreRead() async throws {
+    let id = UUID().uuidString
+    let home = URL(fileURLWithPath: "/tmp").appendingPathComponent(id)
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+    defer { defaults.removePersistentDomain(forName: id) }
+    let summaries = AgentSummaries(defaults: defaults)
+    summaries.isEnabled = true
+    for agent in SummaryAgent.allCases { summaries[agent] = true }
+    var read: [String] = []
+    try summaries.listen(home: home) { _, text, _, _ in read.append(text) }
+    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/agent-stop.py")
+    /// The hook as an agent starts it. Returns its output.
+    func hook(_ mode: String, _ event: [String: String], _ environment: [String: String], parent: [String] = []) async throws -> String {
+      let process = Process(), input = Pipe(), output = Pipe()
+      let command = ["/usr/bin/python3", "-I", script.path, mode]
+      if parent.isEmpty {
+        process.executableURL = URL(fileURLWithPath: command[0])
+        process.arguments = Array(command.dropFirst())
+      } else {
+        // A stand-in for Codex that starts the hook: only the command line counts.
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-c", "exec -a codex /bin/bash \"$@\"", "-"] + parent
+        try "\(command.map { "'\($0)'" }.joined(separator: " ")); exit 0\n"
+          .write(to: home.appendingPathComponent(parent[0]), atomically: true, encoding: .utf8)
+      }
+      process.currentDirectoryURL = home
+      process.environment = environment.merging(["HOME": home.path]) { $1 }
+      process.standardInput = input
+      process.standardOutput = output
+      try process.run()
+      input.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: event))
+      try input.fileHandleForWriting.close()
+      while process.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+      XCTAssertEqual(process.terminationStatus, 0)
+      try await Task.sleep(for: .milliseconds(50))
+      return String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    }
+
+    let cases: [(String, [String: String], [String], Bool)] = [
+      ("claude-parallel", ["CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"], [], true),
+      ("claude-parallel", ["CLAUDE_CODE_ENTRYPOINT": "claude-vscode"], [], true),
+      ("claude-parallel", ["CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"], [], false),
+      ("claude-summary", ["CLAUDE_CODE_ENTRYPOINT": "sdk-py"], [], false),
+      ("codex", [:], [], true),
+      ("codex", [:], ["resume"], true),
+      ("codex", [:], ["exec"], false),
+      ("codex", ["CLAUDECODE": "1"], [], false),
+      ("codex", ["CODEX_THREAD_ID": "outer"], [], false),
+    ]
+    for (number, (mode, environment, parent, isRead)) in cases.enumerated() {
+      let asked = try await hook(mode + "-prompt", ["hook_event_name": "UserPromptSubmit"], environment, parent: parent)
+      let answer = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(asked.utf8)) as? [String: [String: String]])
+      XCTAssertEqual(answer["hookSpecificOutput"]?["additionalContext"]?.hasSuffix("♆"), isRead, "prompt \(number)")
+      _ = try await hook(mode, ["hook_event_name": "Stop", "session_id": "s", "turn_id": "\(number)", "prompt_id": "\(number)",
+                                "cwd": home.path, "last_assistant_message": "♆ \(number)"], environment, parent: parent)
+      XCTAssertEqual(read, isRead ? ["\(number)"] : [], "reply \(number)")
+      read = []
+    }
+    // A script that borrows the voice for its own status names no folder.
+    _ = try await hook("codex", ["hook_event_name": "Stop", "session_id": "review", "turn_id": "t", "last_assistant_message": "♆ Статус"], [:])
+    XCTAssertEqual(read, [])
+  }
+
   /// Two summaries of one session from different folders can mix their datagrams on the way.
   @MainActor
   func testMixedSummariesOfOneSessionKeepTheirFolders() async throws {
