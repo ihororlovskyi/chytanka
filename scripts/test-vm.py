@@ -46,6 +46,8 @@ ENDLESS = LONG + " Далі йде ще кілька таких самих ре�
 SPOKEN = ["Синя чашка стоїть на столі біля вікна.", "Завтра ми поїдемо потягом до моря."]
 PAGE = "Моя сестра вирощує помідори за старим парканом."
 SUMMARIES = ["Перша група туристів уже повернулася додому.", "Нову бібліотеку відкриють наприкінці серпня."]
+# VoicePoolSettings.sample of the app.
+SAMPLE = "Це Читанка, перевірки пройшли, збірка готова."
 UNSPOKEN = "Старий годинник давно не показує час."
 # Sends replies through the adapter of the installed app, the way the hook of Claude Code does.
 SENDER = '''import json, subprocess, sys
@@ -210,23 +212,31 @@ def check_hot_key_without_permission(vm, app):
   return "Control-Escape reaches the app, which explains the missing permission"
 
 
-def check_voice(vm, app):
+def check_voice(vm, app, sound):
   value = app.settings_with("AXPopUpButton", "Voice").get("value")
   if value != "Lesya":
     raise Failed(f"voice {value} instead of Lesya")
   app.settings("Voices")
   if vm.wait_element(BUNDLE, "AXCheckBox", "Marin, Include in random selection").get("enabled") != "0":
     raise Failed("an OpenAI voice can be chosen without a key")
-  vm.press(BUNDLE, "AXButton", "Lesya, Play Sample")
-  vm.wait_element(BUNDLE, "AXButton", "Lesya, Stop Sample", 10)
-  vm.wait_element(BUNDLE, "AXButton", "Lesya, Play Sample", 30)
-  return "Lesya is the voice, its sample plays to the end, cloud voices wait for a key"
+
+  def play():
+    vm.press(BUNDLE, "AXButton", "Lesya, Play Sample")
+    vm.wait_element(BUNDLE, "AXButton", "Lesya, Stop Sample", 10)
+    vm.wait_element(BUNDLE, "AXButton", "Lesya, Play Sample", 30)
+  if sound:
+    proof = heard(vm, "sample", play, [SAMPLE], [UNSPOKEN])
+  else:
+    play()
+    proof = "played to the end, sound not compared at a changed speed"
+  return f"Lesya is the voice, its sample {proof}, cloud voices wait for a key"
 
 
 def shown_speed(vm, app):
-  app.settings_with("AXSlider", "Reading Speed")
-  return next(int(item["value"][:-1]) for item in vm.elements(BUNDLE)
-              if item["role"] == "AXStaticText" and re.fullmatch(r"\d+%", item.get("value", "")))
+  shown = app.settings_with("AXSlider", "Reading Speed").get("shown", "")
+  if not re.fullmatch(r"\d+\s?%", shown):
+    raise Failed(f"the slider shows \"{shown}\" instead of percent")
+  return int(shown.rstrip("% \u00a0"))
 
 
 def check_speed(vm, app):
@@ -354,7 +364,7 @@ def common_checks(report, vm, app, key, update_message, opened):
   def check(name, title, body, needs=()):
     report.check(f"{key}-{name}", f"{key}: {title}", body, (opened, *needs))
   check("hot-key", "Control-Escape without the permission", lambda: check_hot_key_without_permission(vm, app))
-  check("voice", "voice and its sample", lambda: check_voice(vm, app))
+  check("voice", "voice and its sample", lambda: check_voice(vm, app, key == "stable"))
   # The stable version starts at the normal speed. The candidate keeps the changed one, its sound is checked later.
   check("queue", "queue of agent summaries", lambda: check_queue(vm, app, key == "stable"))
   check("speed", "reading speed", lambda: check_speed(vm, app))
@@ -607,6 +617,7 @@ def selection_checks(args, output, report, work, info):
   finally:
     report.vm = None
     vm.destroy()
+  report.facts["selection clone deleted"] = not vm.created
   report.facts[READY + " unchanged"] = fingerprint(READY) == original
   report.facts["test certificate sha1"] = signing.fingerprint()
 
@@ -717,7 +728,7 @@ def run(args, output, work):
   selection_checks(args, output, report, work, info)
   facts["finished"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
   facts["template unchanged"] = fingerprint(args.template) == original
-  facts["test clones deleted"] = not vm.created
+  facts["test clones deleted"] = not vm.created and facts.pop("selection clone deleted", True)
   report.save()
   counts = report.counts()
   print(", ".join(f"{count} {name}" for name, count in counts.items()) + f"\n{output}/report.md")

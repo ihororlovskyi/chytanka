@@ -301,7 +301,7 @@ class Recording:
       raise Failed("a sentence was heard that should not be read")
     for one, next_one in zip(heard, heard[1:]):
       # Each sentence has a stretch of its own, one after another.
-      if next_one["second"] < one["second"] + 0.8 * one["length"]:
+      if next_one["second"] < one["second"] + one["length"] - 0.1:
         raise Failed(f"wrong order: {[match['second'] for match in heard]}")
     return f"heard in the sound ({scores}" + (f"; others at most {max(match['score'] for match in rest):.2f})" if rest else ")")
 

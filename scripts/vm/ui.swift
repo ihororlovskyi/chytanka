@@ -53,6 +53,7 @@ func describe(_ element: AXUIElement, depth: Int) -> [String: Any] {
     "x": Int(box.minX), "y": Int(box.minY), "w": Int(box.width), "h": Int(box.height)]
   for (key, name) in [("title", kAXTitleAttribute), ("value", kAXValueAttribute),
                       ("label", kAXDescriptionAttribute), ("subrole", kAXSubroleAttribute),
+                      ("shown", kAXValueDescriptionAttribute),
                       ("id", kAXIdentifierAttribute), ("enabled", kAXEnabledAttribute)] {
     let value = String(text(element, name).prefix(300))
     if !value.isEmpty { line[key] = value }

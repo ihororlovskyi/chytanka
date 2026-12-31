@@ -15,7 +15,8 @@ touched: no window opens, no sound plays, the clipboard is not shared.
    ```
 
 A cycle takes about 11 minutes. `build-app.sh --rc N` runs it by itself on a Mac that has the template, and ends
-with an error unless everything passed. The script starts nothing when less than 10 GiB of disk or too little memory is
+with an error unless everything passed. Without the template it builds the app, prints its path and ends with exit
+code 3: built, not tested. The script starts nothing when less than 10 GiB of disk or too little memory is
 free, when the template runs, or when two VMs already run. It sets `TART_NO_AUTO_PRUNE`, so Tart does not delete
 downloaded images to make room. The version of the candidate must be higher than the released one.
 
