@@ -8,6 +8,8 @@ struct VoiceRow: Equatable {
   var included = false
   /// A voice that cannot be used now may leave the pool but not enter it.
   var isReady = true
+  /// Reads everything that has no voice of its own. It does not depend on the pool.
+  var isDefault = false
   var isPlaying = false
 }
 
@@ -16,16 +18,20 @@ struct VoiceGroup: Equatable {
   /// A short state after the title, such as Not configured.
   var status: String?
   var note: String?
-  /// The title of the button under the voices, for example to set the key.
+  /// Only a cloud provider has a key. Its button and state stand at the right of the title.
+  var key: CloudKey.Access?
+  /// The title of the button under the voices.
   var setup: String?
   var voices: [VoiceRow] = []
 }
 
-/// The Voices tab: the default voice, then every voice with its place in the random pool and a sample.
+/// The Voices tab in one scroll: the reading speed, then every voice with its place in the random pool, the star of
+/// the default voice and a sample.
 @MainActor
 final class VoicesPane: NSView {
   struct Controls {
     let include: NSButton
+    let star: NSButton
     let play: NSButton
   }
 
@@ -36,17 +42,28 @@ final class VoicesPane: NSView {
   /// The triangles of the categories.
   private(set) var foldButtons: [String: NSButton] = [:]
   private(set) var setupButtons: [String: NSButton] = [:]
+  /// Add Key or Edit of each cloud provider.
+  private(set) var keyButtons: [String: NSButton] = [:]
+  /// The state of the key. While access is denied a click on it asks macOS for the access.
+  private(set) var accessButtons: [String: NSButton] = [:]
   private(set) var groups: [VoiceGroup] = []
   var onInclude: (([String], Bool) -> Void)?
+  var onStar: ((String) -> Void)?
   var onPlay: ((String) -> Void)?
   var onSetup: ((String) -> Void)?
+  var onKey: ((String) -> Void)?
+  var onAllow: ((String) -> Void)?
 
   private var categoryLists: [String: NSStackView] = [:]
   private var counts: [String: NSTextField] = [:]
-  private let scroll = NSScrollView()
-  private static let height: CGFloat = 400
+  let scroll = NSScrollView()
+  private let list = NSStackView()
+  private let width: CGFloat
+  /// With the title bar and the tabs it fits a screen of 1024 × 768 with the Dock.
+  private static let height: CGFloat = 520
 
   init(width: CGFloat, header: NSView) {
+    self.width = width
     super.init(frame: .zero)
     hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     hint.textColor = .secondaryLabelColor
@@ -54,22 +71,26 @@ final class VoicesPane: NSView {
     scroll.hasVerticalScroller = true
     scroll.drawsBackground = false
     scroll.automaticallyAdjustsContentInsets = false
-    for view in [header, hint, scroll] {
+    list.orientation = .vertical
+    list.alignment = .leading
+    list.spacing = 16
+    let content = SettingsWindow.screen([header, hint, list]), page = FlippedView()
+    for (view, parent) in [(scroll, self), (content, page)] {
       view.translatesAutoresizingMaskIntoConstraints = false
-      addSubview(view)
+      parent.addSubview(view)
+      NSLayoutConstraint.activate([
+        view.topAnchor.constraint(equalTo: parent.topAnchor),
+        view.bottomAnchor.constraint(equalTo: parent.bottomAnchor),
+        view.leadingAnchor.constraint(equalTo: parent.leadingAnchor),
+        view.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
+      ])
     }
+    page.translatesAutoresizingMaskIntoConstraints = false
+    scroll.documentView = page
     NSLayoutConstraint.activate([
-      header.topAnchor.constraint(equalTo: topAnchor, constant: 18),
-      header.leadingAnchor.constraint(equalTo: hint.leadingAnchor),
-      header.trailingAnchor.constraint(equalTo: hint.trailingAnchor),
-      hint.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 16),
-      hint.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-      hint.widthAnchor.constraint(equalToConstant: width),
-      hint.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-      scroll.topAnchor.constraint(equalTo: hint.bottomAnchor, constant: 12),
-      scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-      scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-      scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+      page.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+      page.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+      scroll.widthAnchor.constraint(equalTo: page.widthAnchor),
       scroll.heightAnchor.constraint(equalToConstant: Self.height),
     ])
   }
@@ -87,6 +108,8 @@ final class VoicesPane: NSView {
       guard let row = controls[voice.identifier] else { continue }
       row.include.state = voice.included ? .on : .off
       row.include.isEnabled = voice.isReady || voice.included
+      row.star.state = voice.isDefault ? .on : .off
+      row.star.contentTintColor = voice.isDefault ? .controlAccentColor : .tertiaryLabelColor
       row.play.isEnabled = voice.isReady
       let action = voice.isPlaying ? String(localized: "Stop Sample") : String(localized: "Play Sample")
       row.play.image = NSImage(systemSymbolName: voice.isPlaying ? "stop.fill" : "play.fill", accessibilityDescription: nil)
@@ -97,7 +120,10 @@ final class VoicesPane: NSView {
       let voices = voices(under: title), included = voices.filter(\.included).count
       all.state = included == 0 ? .off : (included == voices.count ? .on : .mixed)
       all.isEnabled = included > 0 || voices.contains(where: \.isReady)
-      counts[title]?.stringValue = "\(included)/\(voices.count)"
+      // A folded category must not hide which voice is the default one.
+      let isDefault = voices.contains(where: \.isDefault)
+      counts[title]?.stringValue = (isDefault ? "★ " : "") + "\(included)/\(voices.count)"
+      counts[title]?.toolTip = isDefault ? String(localized: "Default Voice") : nil
     }
   }
 
@@ -107,59 +133,67 @@ final class VoicesPane: NSView {
   }
 
   private static func layout(_ groups: [VoiceGroup]) -> [[String?]] {
-    groups.map { [$0.title, $0.status, $0.note, $0.setup] + $0.voices.flatMap { [$0.identifier, $0.name, $0.category] } }
+    groups.map { [$0.title, $0.status, $0.note, $0.setup, $0.key.map { "\($0)" }] + $0.voices.flatMap { [$0.identifier, $0.name, $0.category] } }
   }
 
   private func build() {
     controls = [:]
     allButtons = [:]
     setupButtons = [:]
+    keyButtons = [:]
+    accessButtons = [:]
     categoryLists = [:]
     counts = [:]
-    // The open categories stay open when the list is built again.
-    let open = Set(foldButtons.filter { $0.value.state == .on }.keys)
+    // The open categories stay open when the list is built again. The first time it is the one of the default voice.
+    let open = foldButtons.isEmpty ? Set(groups.flatMap(\.voices).filter(\.isDefault).compactMap(\.category))
+      : Set(foldButtons.filter { $0.value.state == .on }.keys)
     foldButtons = [:]
     let place = scroll.contentView.bounds.origin
-    let content = SettingsWindow.screen(groups.map(section))
+    for view in list.arrangedSubviews { view.removeFromSuperview() }
+    for section in groups.map(section) {
+      list.addArrangedSubview(section)
+      section.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+    }
     for (category, fold) in foldButtons {
       fold.state = open.contains(category) ? .on : .off
       showVoices(of: category)
     }
-    let page = FlippedView()
-    page.translatesAutoresizingMaskIntoConstraints = false
-    content.translatesAutoresizingMaskIntoConstraints = false
-    page.addSubview(content)
-    scroll.documentView = page
-    NSLayoutConstraint.activate([
-      content.topAnchor.constraint(equalTo: page.topAnchor),
-      content.bottomAnchor.constraint(equalTo: page.bottomAnchor),
-      content.leadingAnchor.constraint(equalTo: page.leadingAnchor),
-      content.trailingAnchor.constraint(equalTo: page.trailingAnchor),
-      page.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-      page.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-    ])
     layoutSubtreeIfNeeded()
     scroll.contentView.scroll(to: place)
     scroll.reflectScrolledClipView(scroll.contentView)
   }
 
   private func section(_ group: VoiceGroup) -> NSView {
-    var rows: [NSView] = [], categories: [(name: String, rows: [NSView])] = []
+    var cells: [NSView] = [], categories: [(name: String, cells: [NSView])] = []
     for voice in group.voices {
       let include = NSButton(checkboxWithTitle: voice.name, target: self, action: #selector(include(_:)))
-      include.toolTip = String(localized: "Include in random selection")
+      // A long name is cut in its half of the row and stays whole in the tooltip.
+      include.lineBreakMode = .byTruncatingTail
+      include.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+      include.toolTip = voice.name + "\n" + String(localized: "Include in random selection")
       include.setAccessibilityLabel(voice.name + ", " + String(localized: "Include in random selection"))
       let play = NSButton(image: NSImage(), target: self, action: #selector(play(_:)))
       play.isBordered = false
-      for button in [include, play] { button.identifier = NSUserInterfaceItemIdentifier(voice.identifier) }
-      controls[voice.identifier] = Controls(include: include, play: play)
-      let row = SettingsWindow.row(include, play, height: 30, indent: voice.category == nil ? 0 : 38)
-      guard let category = voice.category else { rows.append(row); continue }
+      let star = NSButton(image: NSImage(systemSymbolName: "star", accessibilityDescription: nil) ?? NSImage(),
+                          target: self, action: #selector(star(_:)))
+      star.setButtonType(.toggle)
+      star.alternateImage = NSImage(systemSymbolName: "star.fill", accessibilityDescription: nil)
+      star.isBordered = false
+      star.toolTip = String(localized: "Default Voice")
+      star.setAccessibilityRole(.radioButton)
+      star.setAccessibilityLabel(voice.name + ", " + String(localized: "Default Voice"))
+      for button in [include, star, play] { button.identifier = NSUserInterfaceItemIdentifier(voice.identifier) }
+      for button in [star, play] { button.widthAnchor.constraint(equalToConstant: 18).isActive = true }
+      controls[voice.identifier] = Controls(include: include, star: star, play: play)
+      let cell = NSStackView(views: [include, NSView(), star, play])
+      cell.spacing = 6
+      guard let category = voice.category else { cells.append(cell); continue }
       if categories.last?.name != category { categories.append((category, [])) }
-      categories[categories.count - 1].rows.append(row)
+      categories[categories.count - 1].cells.append(cell)
     }
+    var rows = Self.pairs(cells)
     for category in categories {
-      let list = SettingsWindow.list([header(of: category.name)] + category.rows)
+      let list = SettingsWindow.list([header(of: category.name)] + Self.pairs(category.cells, indent: 24))
       categoryLists[category.name] = list
       rows.append(list)
     }
@@ -181,11 +215,60 @@ final class VoicesPane: NSView {
     }
     let title = group.title + (group.status.map { " - " + $0 } ?? "")
     if group.voices.isEmpty { return SettingsWindow.section(title, rows) }
+    return SettingsWindow.section(titled: heading(of: group, title), rows)
+  }
+
+  /// Two voices in a row.
+  private static func pairs(_ cells: [NSView], indent: CGFloat = 0) -> [NSView] {
+    stride(from: 0, to: cells.count, by: 2).map { index in
+      let row = NSStackView(views: [cells[index], index + 1 < cells.count ? cells[index + 1] : NSView()])
+      row.distribution = .fillEqually
+      row.spacing = 24
+      row.edgeInsets = NSEdgeInsets(top: 0, left: 14 + indent, bottom: 0, right: 14)
+      row.heightAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
+      return row
+    }
+  }
+
+  private func heading(of group: VoiceGroup, _ title: String) -> NSView {
     let all = allButton(title, of: group.title)
     all.attributedTitle = NSAttributedString(string: title, attributes: [
       .font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.secondaryLabelColor,
     ])
-    return SettingsWindow.section(titled: all, rows)
+    guard let access = group.key else { return all }
+    let edit = NSButton(title: access == .missing ? String(localized: "Add Key") : String(localized: "Edit"),
+                        target: self, action: #selector(editKey(_:)))
+    keyButtons[group.title] = edit
+    let key = NSStackView(views: [edit])
+    key.orientation = .vertical
+    key.alignment = .trailing
+    key.spacing = 3
+    if access == .ready || access == .denied {
+      let isDenied = access == .denied
+      let state = NSButton(title: "", target: self, action: #selector(allow(_:)))
+      state.isBordered = false
+      state.attributedTitle = NSAttributedString(
+        string: isDenied ? String(localized: "Access needs allow") : String(localized: "Access allowed"),
+        attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                     .foregroundColor: isDenied ? NSColor.linkColor : .secondaryLabelColor])
+      // Nothing to do once access is allowed: then it is only a text.
+      if !isDenied {
+        state.target = nil
+        state.action = nil
+        state.refusesFirstResponder = true
+        state.setAccessibilityRole(.staticText)
+      }
+      accessButtons[group.title] = state
+      key.addArrangedSubview(state)
+    }
+    for button in key.arrangedSubviews.compactMap({ $0 as? NSButton }) {
+      button.identifier = NSUserInterfaceItemIdentifier(group.title)
+      button.setAccessibilityLabel(group.title + ", " + button.title)
+    }
+    let heading = NSStackView(views: [all, NSView(), key])
+    heading.alignment = .bottom
+    heading.widthAnchor.constraint(equalToConstant: width).isActive = true
+    return heading
   }
 
   private func allButton(_ title: String, of voices: String) -> NSButton {
@@ -233,6 +316,18 @@ final class VoicesPane: NSView {
     guard let title = sender.identifier?.rawValue else { return }
     let voices = voices(under: title), include = voices.contains { !$0.included && $0.isReady }
     onInclude?(voices.filter { $0.included != include && ($0.isReady || !include) }.map(\.identifier), include)
+  }
+
+  @objc private func star(_ sender: NSButton) {
+    if let voice = sender.identifier?.rawValue { onStar?(voice) }
+  }
+
+  @objc private func editKey(_ sender: NSButton) {
+    if let group = sender.identifier?.rawValue { onKey?(group) }
+  }
+
+  @objc private func allow(_ sender: NSButton) {
+    if let group = sender.identifier?.rawValue { onAllow?(group) }
   }
 
   @objc private func play(_ sender: NSButton) {

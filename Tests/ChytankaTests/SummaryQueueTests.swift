@@ -817,6 +817,7 @@ final class SummaryQueueTests: XCTestCase {
     defer { rig.close() }
     rig.keychain.answerAlways(.denied)
     let window = openSettings(rig)
+    window.show(.voices)
     XCTAssertTrue(window.allowKey.isHiddenOrHasHiddenAncestor)
     let before = window.frame.height
     rig.app.readSummary(.claude, "Перший.")
@@ -824,7 +825,7 @@ final class SummaryQueueTests: XCTestCase {
     rig.finishManual()
     try await rig.wait { !window.allowKey.isHiddenOrHasHiddenAncestor }
     XCTAssertEqual(window.keyNotice.stringValue, "OpenAI key needs access. Summaries use a local voice for now.")
-    XCTAssertGreaterThan(window.frame.height, before)
+    XCTAssertEqual(window.frame.height, before, "the notice scrolls with the tab")
     XCTAssertEqual(rig.keychain.interactiveReads, 0)
     rig.keychain.answerAlways(.key("fake"))
     window.allowKey.performClick(nil)

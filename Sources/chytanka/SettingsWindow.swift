@@ -15,7 +15,6 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   let enabled = SettingsWindow.checkbox(String(localized: "Enabled"))
   let login = SettingsWindow.checkbox(String(localized: "Launch at Login"))
   let loginLabel = NSTextField(labelWithString: String(localized: "Launch at Login"))
-  let voice = NSPopUpButton(frame: .zero, pullsDown: false)
   let speed = NSSlider(value: 0, minValue: 0, maxValue: Double(ReadingSpeed.allCases.count - 1), target: nil, action: nil)
   let speedValue = NSTextField(labelWithString: "")
   let translation = SettingsWindow.checkbox(String(localized: "Translate English Selections"))
@@ -24,6 +23,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   let agents: [SummaryAgent: AgentControls]
   let keyNotice = NSTextField(wrappingLabelWithString: "")
   let allowKey = NSButton(title: String(localized: "Allow Access…"), target: nil, action: nil)
+  let voiceUnavailable = NSTextField(labelWithString: String(localized: "Selected voice unavailable"))
   private lazy var keyRow = NSStackView(views: [keyNotice, allowKey])
   let summariesUnavailable = NSTextField(labelWithString: String(localized: "Summary playback unavailable"))
 
@@ -57,7 +57,6 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
     autorecalculatesKeyViewLoop = true
 
-    voice.setAccessibilityLabel(String(localized: "Voice"))
     speed.setAccessibilityLabel(String(localized: "Reading Speed"))
     speed.numberOfTickMarks = ReadingSpeed.allCases.count
     speed.allowsTickMarkValuesOnly = true
@@ -79,7 +78,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     center()
   }
 
-  /// One quiet line under Voice while the voices of a cloud provider cannot be used.
+  /// One quiet line under Reading Speed while the voices of a cloud provider cannot be used.
   func show(keyAccess: CloudKey.Access, provider: CloudProvider) {
     _ = voicesPane
     switch keyAccess {
@@ -88,9 +87,8 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     case .unknown, .ready: break
     }
     keyRow.isHidden = keyAccess == .unknown || keyAccess == .ready
-    // A missing key is added from the Voice list; there is nothing to allow.
+    // A missing key is added beside its provider; there is nothing to allow.
     allowKey.isHidden = keyAccess != .denied
-    if page == .voices { show(.voices) }
   }
 
   func show(summariesAvailable: Bool) {
@@ -162,7 +160,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     ])
   }
 
-  /// The default voice and its speed, above the list of all voices.
+  /// The speed of every voice, above the list of all voices.
   private func makeVoiceHeader() -> NSView {
     keyNotice.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     keyNotice.textColor = .secondaryLabelColor
@@ -174,12 +172,13 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     let speedControls = NSStackView(views: [speed, speedValue])
     speedControls.spacing = 10
     speedValue.widthAnchor.constraint(equalToConstant: 42).isActive = true
-    for control in [voice, speedControls] { control.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true }
+    speedControls.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
+    voiceUnavailable.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    voiceUnavailable.textColor = .secondaryLabelColor
+    voiceUnavailable.isHidden = true
     let header = NSStackView(views: [
-      Self.section(String(localized: "Voice"), [
-        Self.row(Self.label(String(localized: "Voice")), voice),
-        Self.row(Self.label(String(localized: "Reading Speed")), speedControls),
-      ]),
+      Self.section(nil, [Self.row(Self.label(String(localized: "Reading Speed")), speedControls)]),
+      voiceUnavailable,
       keyRow,
     ])
     header.orientation = .vertical

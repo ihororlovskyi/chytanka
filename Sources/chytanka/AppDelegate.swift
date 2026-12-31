@@ -373,7 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     window.translation.state = translationPreference.isEnabled ? .on : .off
     window.enabled.state = summaries.appIsEnabled ? .on : .off
     refreshLoginItem(window)
-    rebuildVoices(window.voice)
+    window.voiceUnavailable.isHidden = defaultVoice != nil || HolosVoice(identifier: voicePreference.identifier) == nil
     let locked = lockedProvider
     window.show(keyAccess: locked.map { keys(of: $0).access } ?? .unknown, provider: locked ?? .openAI)
     window.summaries.state = summaries.isEnabled ? .on : .off
@@ -1125,17 +1125,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     let identifier: String?
   }
 
-  private func rebuildVoices(_ popup: NSPopUpButton, for agent: SummaryAgent? = nil) {
+  private func rebuildVoices(_ popup: NSPopUpButton, for agent: SummaryAgent) {
     guard let menu = popup.menu else { return }
     fillVoices(menu, for: agent, showsChoice: true)
-    if agent == nil {
-      menu.addItem(.separator())
-      for (provider, action) in [(CloudProvider.openAI, #selector(setOpenAIKey)), (.gemini, #selector(setGeminiKey))] {
-        menu.addItem(withTitle: Self.keyTitle(provider), action: action, keyEquivalent: "").target = self
-      }
-    }
     popup.select(menu.items.first { $0.state == .on })
     popup.synchronizeTitleAndSelectedItem()
+  }
+
+  /// The default voice that the lists mark. Nil while the chosen one is gone: no other voice stands in for it there.
+  var defaultVoice: String? {
+    let selected = voicePreference.identifier
+    if CloudVoice(identifier: selected) != nil { return selected }
+    if let voice = HolosVoice(identifier: selected) { return holos.paths.voices.contains(voice) ? selected : nil }
+    let voices = Speaker.ukrainianVoices()
+    return (voices.first { $0.identifier == selected } ?? voices.first)?.identifier
   }
 
   /// Voices are grouped by provider and then by category. A closed pop-up button can show only an item of its own
@@ -1172,8 +1175,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       missing.state = .on
       menu.addItem(.separator())
     }
-    let active = local ?? (agent == nil && !isOther && !isGone ? voices.first : nil)
-    let chosen = active?.identifier ?? (isOther ? selected : nil)
+    let chosen = agent == nil ? defaultVoice : local?.identifier ?? (isOther ? selected : nil)
     if showsChoice, let chosen {
       add(Self.voiceTitle(chosen), chosen, checked: true)
       menu.addItem(.separator())
@@ -1207,7 +1209,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   @objc private func selectVoice(_ sender: NSMenuItem) {
     // A declined choice must not stay visible in the pop-up button.
     defer { if settingsBuilt { refreshSettings(settingsWindow) } }
-    guard let choice = sender.representedObject as? VoiceChoice else { return }
+    if let choice = sender.representedObject as? VoiceChoice { choose(choice) }
+  }
+
+  /// The star in Settings makes the same choice as the Voices menu.
+  func selectDefaultVoice(_ identifier: String) {
+    defer { refreshSettings(settingsWindow) }
+    // The voice that already has the star asks for no consent again.
+    if identifier != defaultVoice { choose(VoiceChoice(agent: nil, identifier: identifier)) }
+  }
+
+  private func choose(_ choice: VoiceChoice) {
     if let voice = HolosVoice(identifier: choice.identifier), let problem = holos.paths.problem(for: voice) {
       showHolosError(HolosWorker.Failure.unavailable(problem))
       return
@@ -1260,10 +1272,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     return alert.runModal() == .alertSecondButtonReturn
   }
 
-  static func keyTitle(_ provider: CloudProvider) -> String {
-    String(format: String(localized: "Set or Remove %@ API Key…"), provider.name)
-  }
-
   static func useTitle(_ provider: CloudProvider) -> String { String(format: String(localized: "Use %@"), provider.name) }
 
   /// What the user should know about the provider besides the price.
@@ -1271,9 +1279,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     guard provider == .gemini else { return nil }
     return String(localized: "Without billing in Google AI Studio, Google may use the text to improve its products, and people may read it. Turn billing on for the project of your key before you send anything private. Chytanka does not limit the cost.")
   }
-
-  @objc private func setOpenAIKey() { setKey(of: .openAI) }
-  @objc private func setGeminiKey() { setKey(of: .gemini) }
 
   /// Stops what needs the removed key, and nothing of the other provider.
   func stopUsing(_ provider: CloudProvider) {
