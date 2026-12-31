@@ -1,37 +1,81 @@
-# Tests in a disposable macOS VM
+# VM tests of Chytanka
 
-`scripts/test-vm.py` installs the released Chytanka in a clean macOS, updates it to a candidate and uses both
-like a person: through Finder, System Settings, the menu bar and the keyboard. The Mac you work on is not
-touched: no window opens, no sound plays, the clipboard is not shared.
+They install Chytanka in a disposable macOS VM, give it Accessibility, check it and delete the VM.
+No person and no password take part. The Mac you work on is not touched: `run` and `functional` open no window on it, and its
+clipboard, folders, Keychain and permissions are not shared with the VM.
 
-## Run
+Everything the tests need is in this repository.
 
-1. Once: install [Tart](https://tart.run) and make the template,
-   `tart clone ghcr.io/cirruslabs/macos-sonoma-base:latest sonoma-base`. Leave it stopped.
-2. Test a commit, a ZIP of `build-app.sh --archive` or a built app:
+## On a new Mac
+
+1. An Apple Silicon Mac, Xcode, and [Tart](https://tart.run). Tart is found in `PATH`,
+   `/Applications` and `~/Applications`, or through the variable `TART`.
+2. The test account of the VM in the file `.env/.env`, which Git ignores. In the root of the main checkout:
 
    ```sh
-   scripts/test-vm.py --candidate HEAD
+   mkdir -p .env && (umask 077; printf 'TART_USERNAME=\nTART_USER_PASSWORD=\n' >> .env/.env)
    ```
 
-A cycle takes about 11 minutes. `build-app.sh --rc N` runs it by itself on a Mac that has the template, and ends
-with an error unless everything passed. Without the template it builds the app, prints its path and ends with exit
-code 3: built, not tested. The script starts nothing when less than 10 GiB of disk or too little memory is
-free, when the template runs, or when two VMs already run. It sets `TART_NO_AUTO_PRUNE`, so Tart does not delete
-downloaded images to make room. The version of the candidate must be higher than the released one.
+   Then write the two values into the file with an editor. They belong to the account inside the VM, which the
+   [documentation of the image](https://github.com/cirruslabs/macos-image-templates) names. Never use an account of your Mac.
+3. From the root of the repository:
 
-Results are in `build/vm/<time>`: `report.md`, `report.json`, a screenshot after every check, and for a failed one
-`FAILED-<check>` with the screen and the log of the app. Exit code 0 means that everything passed, 1 that
-a check failed, 2 that nothing was started, 3 that nothing failed but some checks could not run: their names are
-printed after `NOT TESTED`. `sound/` holds what the guest played while it read a selection.
+   ```sh
+   scripts/vm-test.sh setup --download  # once: the image of macOS (about 30 GB) and the clean VM made from it
+   scripts/vm-test.sh doctor            # what is ready, by names and without values; starts nothing
+   ```
 
-The template is only cloned, and the report says whether its disk changed. The clone `chytanka-test-…` is deleted
-at the end, also after an error or Control-C. After `kill -9` delete it yourself: `tart delete <name>`.
+Nothing starts without the file. The tests read the name from it and compare it with the user of the guest. Of the password they
+only check that it is there: nothing they do needs it, and they never type, print or copy it. It is for a person who works in
+the window of `open`. The VM itself is described in [app.py](app.py).
+
+## Every day
+
+```sh
+scripts/vm-test.sh run                      # life cycle of the released version
+scripts/vm-test.sh run --candidate <path>   # the same with an .app or its ZIP as the update
+scripts/vm-test.sh functional               # what the app does, for the last commit
+scripts/vm-test.sh functional --candidate <commit, .app or ZIP>
+scripts/vm-test.sh open --candidate <path>  # the same installation in a window, for a person
+scripts/vm-test.sh prepare                  # once: keeps a VM with the released app ready to use
+scripts/vm-test.sh run --profile ready      # starts from that VM instead of the clean one
+```
+
+`open` leaves the VM running and prints the command that stops and deletes it. Every other command deletes its VM, also after a
+failure or Control-C.
+
+macOS allows two running VMs. When both places are taken the command names them and stops, or waits with `--wait MINUTES`. It
+never stops a VM it did not start, and neither should you.
+
+## Results
+
+There are two verdicts, and one never stands for the other:
+
+1. **Lifecycle** (`run`): installation, first start, Accessibility, update, restart of macOS, uninstall.
+2. **Functional** (`functional`): what a user does with the app. The functions and the checks that prove them are in `app.py`.
+
+| Verdict | Exit code | Meaning |
+| --- | --- | --- |
+| `PASS` | 0 | every check was made and passed |
+| `FAIL` | 1 | a check failed, or there is no report to judge |
+| `NOT RUN` | 2 | nothing was started |
+| `INCOMPLETE` | 3 | nothing failed, but something was not tested. This is no pass |
+
+`build/vm/<time>` holds `report.md` and `report.json` with every check, screenshots, and `lifecycle.json` or `functional.json`:
+the same fields in both, `contract`, `app`, `kind`, `verdict`, `exit code`, `version`, `commit`, `functions` and `apart`.
+
+`APART` in the output names what no VM can show: physical speakers and headphones, cloud and HolosTTS voices, real agents. Check that on a Mac.
 
 ## Reading a selection
 
-macOS asks for the password of an administrator before it allows Accessibility. The script never types a password
-and never edits the permission database. A person allows it once, in a VM that is then only cloned:
+System Settings asks for an administrator before it moves the switch of Accessibility. The runner types no password. Inside
+the clone, and only after the guest has said that it is a virtual machine, it lets System Settings change without one
+(`security authorizationdb`), moves the switch in the window as a user does, and puts the rules of macOS back. The proof is the
+log line `accessibility trusted: true` of the app. When macOS asks for a password all the same, the check is `skipped`: use
+`open` and allow it by hand. Tried with macOS 14.8 in the VM; `RIGHTS` in `auth.py` says how to see what another macOS asks for.
+
+So a clean VM is enough. One more thing can be tested after a preparation: that an *update* keeps the permission, as it does
+between two candidates signed with one certificate. A person allows Accessibility once in a VM that is then only cloned:
 
 ```sh
 scripts/test-vm.py identity
@@ -39,16 +83,24 @@ scripts/test-vm.py prepare --candidate HEAD
 ```
 
 A window of the VM opens at the right switch. Type the password of the user of the VM (the image documents it, it is
-not the one of your Mac) and choose Modify Settings. The VM is kept as `chytanka-ready`.
-
-macOS ties the permission to the certificate, so each run signs a copy of the candidate with the one from
-`identity`, installs it over the build in a clone and checks that the permission is still there, also after a
-restart. The clean VM shows the other case: without the permission the app explains what is missing.
+not the one of your Mac) and choose Modify Settings. The VM is kept as `chytanka-ready`. While it exists, `functional` signs a
+copy of the candidate with the certificate of `identity` and installs it over the build in a clone.
 
 That a text was spoken is proved by sound: the guest records what it plays, `say` reads the same sentences with the
 same voice, and the spectra are compared. A sentence that was read scores above 0.85, one that was not below 0.75.
 On a busy Mac the guest loses pieces of the sound. They are left out of the comparison; when too little is left, the
 sound is recorded again, up to three times, and then the check is `NOT TESTED`.
+
+## Sound and the microphone
+
+Tart has one switch for both directions: `--no-audio` takes the sound and the microphone away together.
+
+1. `run` and `functional` keep it. The guest records its own sound, and nothing plays on your Mac.
+2. `open` is for listening, so its VM has sound. It is started as an app of its own, never as a child of the terminal, which
+   could lend it the microphone. Before you get the VM the runner makes the guest play a quiet sound and reads what macOS
+   decided about the microphone. Unless macOS says that it refuses, the VM is stopped.
+
+This was seen with Tart 2.43 on macOS 14.5: Tart has no entitlement for the microphone, so macOS refuses without asking.
 
 ## The test certificate
 
@@ -65,24 +117,37 @@ sound is recorded again, up to three times, and then the check is `NOT TESTED`.
 
 ## What this does not test
 
-1. The published build reads no selection here: its ad-hoc signature is new every time. The same commit does, signed
-   for the test.
-2. How the voice sounds on real speakers and headphones.
-3. OpenAI and Gemini voices, translation: the VM gets no API keys. The local HolosTTS package is not copied either.
-4. Real agents: summaries go through the adapter of the app, without Claude Code, Codex CLI or Pi.
-5. SIP is off in the Cirrus Labs images. Gatekeeper is on, and the script checks that.
-6. Other macOS versions, a physical keyboard, headphones, several displays, sleep.
+1. How the voice sounds on real speakers and headphones.
+2. OpenAI and Gemini voices, translation: the VM gets no API keys. The local HolosTTS package is not copied either.
+3. Real agents: summaries go through the adapter of the app, without Claude Code, Codex CLI or Pi.
+4. SIP is off in the Cirrus Labs images. Gatekeeper is on, and the script checks that.
+5. Other macOS versions, a physical keyboard, headphones, several displays, sleep.
 
-Check 1-4 on a real Mac before a release.
+Check 1-3 on a real Mac before a release.
 
-## Another app
+## Rules
 
-`tartvm.py` (clone, guest commands, restart, screenshots, report) and `ui.swift` (Accessibility and keys inside the
-guest) and `hear.swift` (sound) know nothing about Chytanka. For another menu bar app copy them and write its own `test-vm.py`:
+1. Never put a real account, key or password into the VM or into a test, and never print or commit a value of `.env/.env`.
+2. Never run the commands of these scripts that change the guest on a Mac.
+3. The clean VM is only cloned. The tests refuse to start when it is running.
+4. When macOS wants a person, do not get around it: the check is `skipped`, and the report names it.
+5. What was skipped is not tested, whatever the reason is.
 
-1. change the bundle id, the cask and the log lines that prove a result;
-2. keep the order: install, signature, Gatekeeper, first open, permissions, functions, restart, update, uninstall;
-3. find the names of the controls with `ui dump <bundle id>` in a clone;
-4. start the app with `open`, never by its executable: a child of the guest agent borrows its permissions;
-5. give it a test certificate of its own (`signing.py`) when it needs a permission;
-6. call `Skipped` with a reason for everything the VM cannot show.
+## CI
+
+`python3 scripts/vm/test_vmtest.py` tests the runner itself, its verdicts, its reports and what it leaves behind. It needs no VM
+and no `.env/.env`, runs in the CI of every pull request, and a failure makes the CI red. GitHub's runners cannot start a VM, so
+`run` and `functional` are a stage of their own on an Apple Silicon Mac. A green CI is no proof of them.
+
+Later that Mac can be a runner of its own. On a dedicated Apple Silicon Mac the same commands work
+without a person: `doctor` ends with 2 while something is missing, `--wait` queues, the exit codes are above, and `build/vm`
+is the artifact to keep. The user of that Mac has to be logged in. Run one job at a time, and never one for a pull request of a
+stranger: a build runs its code on that Mac before the VM starts.
+
+## Files
+
+1. `vmtest.py` is the command, `tartvm.py` the VM and the report, `ui.swift` looks at windows and presses keys inside the guest.
+2. `functional.py` starts `scripts/test-vm.py` and judges its report. The contract of that script is at its top.
+3. `app.py` is what is special about Chytanka, `auth.py` its permission, `sound.py` and `hear.swift` the sound of the guest, `signing.py` the test certificate.
+4. `account.py` reads `.env/.env`.
+5. After a change run `python3 scripts/vm/test_vmtest.py`, then `run` and `functional`.

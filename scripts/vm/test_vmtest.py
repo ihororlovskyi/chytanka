@@ -1,0 +1,372 @@
+"""Checks that need no VM: python3 scripts/vm/test_vmtest.py"""
+import contextlib
+import json
+import io
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.dont_write_bytecode = True
+import account
+from app import App
+import auth
+import functional
+import sound
+import tartvm
+import vmtest
+
+
+class AccountTest(unittest.TestCase):
+  """The test account comes from a file that Git ignores, and its values are never shown."""
+  GOOD = "OTHER=hunter1\nTART_USERNAME=guest\nTART_USER_PASSWORD='hunter2'\n"
+
+  def username(self, text=GOOD, ignored=".env\n", worktree=False):
+    with tempfile.TemporaryDirectory() as folder:
+      root = Path(folder).resolve() / "main"
+      root.mkdir()
+      git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+      (root / ".gitignore").write_text(ignored)
+      for command in (["init", "-q"], ["add", ".gitignore"], ["commit", "-q", "--no-verify", "-m", "t"],
+                      ["worktree", "add", "-q", "--detach", str(root.parent / "linked")]):
+        subprocess.run([*git, *command], check=True, capture_output=True)
+      if text is not None:
+        (root / ".env").mkdir()
+        (root / account.FILE).write_text(text)
+      with mock.patch.object(account, "ROOT", root.parent / "linked" if worktree else root):
+        return account.username()
+
+  def test_name_from_the_file_of_the_repository(self):
+    self.assertEqual(self.username(), "guest")
+    self.assertEqual(self.username(worktree=True), "guest")
+
+  def refusal(self, **options):
+    with self.assertRaises(tartvm.Refused) as caught:
+      self.username(**options)
+    self.assertNotIn("hunter", str(caught.exception))
+    return str(caught.exception)
+
+  def test_a_missing_file_or_name_is_explained(self):
+    self.assertIn("mkdir -p .env", self.refusal(text=None))
+    self.assertIn("no TART_USER_PASSWORD", self.refusal(text="TART_USERNAME=guest\nTART_USER_PASSWORD=\n"))
+    self.assertIn("no TART_USERNAME, only TART_USER_NAME", self.refusal(text="TART_USER_NAME=hunter3\nTART_USER_PASSWORD=hunter2\n"))
+
+  def test_a_file_that_git_would_take_is_refused(self):
+    self.assertIn("does not ignore", self.refusal(ignored="build/\n"))
+
+  def test_the_user_of_this_mac_is_refused(self):
+    with mock.patch.object(account.getpass, "getuser", return_value="guest"):
+      self.assertIn("user of this Mac", self.refusal())
+
+  def test_no_vm_starts_without_the_account(self):
+    with mock.patch.object(tartvm, "username", side_effect=tartvm.Refused("no account")), \
+         mock.patch.object(tartvm, "tart") as tart, self.assertRaises(tartvm.Refused):
+      tartvm.check_host("base")
+    tart.assert_not_called()
+
+
+class HostTest(unittest.TestCase):
+  def test_a_third_vm_is_refused(self):
+    known = {"base": {"State": "stopped"}, "a": {"State": "running"}, "b": {"State": "running"}}
+    with mock.patch.object(tartvm, "machines", return_value=known), self.assertRaises(tartvm.Refused) as caught:
+      tartvm.check_mac("base")
+    self.assertIn("a and b", str(caught.exception))
+
+  def test_waiting_ends_without_touching_a_vm(self):
+    with mock.patch.object(tartvm, "running", return_value=["a", "b"]), mock.patch.object(tartvm.time, "sleep"), \
+         mock.patch.object(tartvm, "tart") as tart, self.assertRaises(tartvm.Refused):
+      tartvm.wait_for_slot(0.0001)
+    tart.assert_not_called()
+
+  def test_waiting_ends_when_a_place_is_free(self):
+    with mock.patch.object(tartvm, "running", side_effect=[["a", "b"], ["a", "b"], ["a"]]), \
+         mock.patch.object(tartvm.time, "sleep") as sleep:
+      tartvm.wait_for_slot(5)
+    self.assertEqual(sleep.call_count, 2)
+
+
+class ElementsTest(unittest.TestCase):
+  def test_only_a_missing_app_is_an_empty_window(self):
+    vm = tartvm.VM("base", "vmtest-x", "/tmp")
+    with mock.patch.object(vm, "ui", side_effect=tartvm.Failed("ui dump x: not running: x")):
+      self.assertEqual(vm.elements("x"), [])
+    with mock.patch.object(vm, "ui", side_effect=tartvm.Failed("ui dump x: connection lost")), self.assertRaises(tartvm.Failed):
+      vm.elements("x")
+
+
+class AuthTest(unittest.TestCase):
+  """Outside a virtual machine nothing may change."""
+
+  def test_only_in_a_guest(self):
+    for act in (lambda vm: auth.no_administrator(vm).__enter__(), lambda vm: auth.forget_privacy(vm, "x")):
+      vm = mock.Mock()
+      vm.run.return_value.text = "0"
+      with self.assertRaises(tartvm.Failed):
+        act(vm)
+      self.assertEqual(vm.run.call_count, 1)
+
+  def rules(self, broken, error=tartvm.Failed("no")):
+    """Runs the block in a guest where the commands with `broken` fail. Returns the commands and the error."""
+    commands = []
+
+    def run(command, **_):
+      commands.append(command)
+      if broken in command:
+        raise error
+      return mock.Mock(text="1", returncode=0)
+
+    vm = mock.Mock(run=run)
+    try:
+      with auth.no_administrator(vm):
+        commands.append("BODY")
+    except tartvm.Failed as reason:
+      return commands, str(reason)
+    return commands, ""
+
+  def test_no_rule_changes_before_all_are_saved(self):
+    commands, reason = self.rules(f"read {auth.RIGHTS[2]}")
+    self.assertTrue(reason)
+    self.assertFalse([command for command in commands if "authorizationdb write" in command])
+
+  def test_every_rule_comes_back(self):
+    for broken in ("nothing", f"write {auth.RIGHTS[1]} allow", f"write {auth.RIGHTS[0]} <"):
+      commands, reason = self.rules(broken)
+      self.assertEqual(bool(reason), broken != "nothing")
+      for right in auth.RIGHTS:
+        self.assertTrue([command for command in commands if f"write {right} <" in command], (broken, right))
+
+  def test_a_silent_guest_does_not_stop_the_other_rules(self):
+    commands, reason = self.rules(f"write {auth.RIGHTS[0]} <", subprocess.TimeoutExpired("tart", 60))
+    self.assertIn(auth.RIGHTS[0], reason)
+    self.assertEqual(len([command for command in commands if " < " in command]), len(auth.RIGHTS))
+
+
+class SoundTest(unittest.TestCase):
+  """`open` gives a person the sound of the VM, and the VM never gets the microphone of the Mac."""
+  ASKED = """tccd[1:2] [com.apple.TCC:access] AUTHREQ_CTX: msgID={0}, service={1}, preflight=yes
+tccd[1:2] [com.apple.TCC:access] AUTHREQ_ATTRIBUTION: msgID={0}, attribution={{accessing={{TCCDProcess: \
+identifier=com.apple.Virtualization.VirtualMachine, pid={2}, auid=501}}, }},
+tccd[1:2] [com.apple.TCC:access] AUTHREQ_RESULT: msgID={0}, authValue={3}, authReason=5
+"""
+
+  def test_only_the_microphone_and_only_this_vm(self):
+    log = (self.ASKED.format("8.1", "kTCCServiceMicrophone", 70, 1) + self.ASKED.format("8.2", "kTCCServiceCamera", 70, 2) +
+           self.ASKED.format("8.3", "kTCCServiceMicrophone", 71, 2) + self.ASKED.format("8.4", "kTCCServiceMicrophone", 70, 0))
+    self.assertEqual(sound.decisions(log, "70"), ["1", "0"])
+    self.assertEqual(sound.decisions(log, "7"), [])
+
+  def answer(self, *answers):
+    vm = sound.SoundVM("base", "vmtest-x", "/tmp", window=True)
+    vm.since, vm.helper = "2026-12-31 14:09:00", "70"
+    with mock.patch.object(vm, "run", return_value=mock.Mock(text="50")), mock.patch.object(sound.time, "sleep"), \
+         mock.patch.object(sound.subprocess, "run"), mock.patch.object(sound, "decisions", return_value=list(answers)):
+      vm.refuse_microphone()
+
+  def test_only_a_clear_refusal_is_enough(self):
+    self.answer("1", "0", "0")
+    for answers in ((), ("1",), ("2",), ("1", "2"), ("0", "2")):
+      with self.assertRaises(tartvm.Refused):
+        self.answer(*answers)
+
+  def test_the_vm_of_open_has_sound_and_no_other(self):
+    self.assertIs(App.window_vm, sound.SoundVM)
+    vm = sound.SoundVM("base", "vmtest-x", "/tmp", window=True)
+    with mock.patch.object(sound, "tart_path", return_value="/x/tart.app/Contents/MacOS/tart"), \
+         mock.patch.object(sound, "helpers", side_effect=[{"1"}, {"1", "2"}, {"1", "2"}]), \
+         mock.patch.object(vm, "stopped", return_value=False), mock.patch.object(sound.subprocess, "run") as run:
+      vm.launch(["--no-clipboard", "--no-audio"])
+    command = run.call_args.args[0]
+    self.assertEqual(command[:2], ["open", "-n"])
+    self.assertIn("--no-clipboard", command)
+    self.assertNotIn("--no-audio", command)
+    self.assertEqual(vm.helper, "2")
+
+
+class KeepTest(unittest.TestCase):
+  """Which VMs stay after `open` and `prepare`."""
+
+  def clone(self, command, app, vm):
+    with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+      report = tartvm.Report(folder, {})
+      with mock.patch.object(vmtest, "start", return_value=(vm, app, report, None, "base")), \
+           mock.patch.object(vmtest, "machines", return_value={}), \
+           mock.patch.object(vmtest, "install_release"), mock.patch.object(vmtest, "open_past_gatekeeper"):
+        return command(mock.Mock(profile="clean"), folder, None)
+
+  def test_open_stays_when_a_person_has_to_allow_the_app(self):
+    vm, app = mock.Mock(), mock.Mock(hosts=())
+    app.authorize.side_effect = tartvm.Skipped("macOS asks for a password")
+    self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 3)
+    vm.destroy.assert_not_called()
+
+  def test_open_goes_after_a_failure(self):
+    vm, app = mock.Mock(), mock.Mock(hosts=())
+    app.authorize.side_effect = tartvm.Failed("no")
+    self.assertEqual(self.clone(vmtest.open_for_person, app, vm), 1)
+    vm.destroy.assert_called_once()
+
+  def test_prepare_keeps_only_a_vm_that_was_shut_down(self):
+    vm, app = mock.Mock(), mock.Mock(hosts=())
+    self.assertEqual(self.clone(vmtest.prepare, app, vm), 0)
+    vm.destroy.assert_not_called()
+    vm.shut_down.side_effect = subprocess.TimeoutExpired("tart", 120)
+    self.assertEqual(self.clone(vmtest.prepare, app, vm), 1)
+    vm.destroy.assert_called_once()
+
+
+class RunTest(unittest.TestCase):
+  """The verdict of `run` and what it leaves behind."""
+
+  def run_with(self, fail=None, known=(), changed=False):
+    vm, app = mock.Mock(), mock.Mock(hosts=())
+    vm.name = "vmtest-x"
+    vm.run.return_value.text = "14.8"
+    if fail:
+      app.authorize.side_effect = fail
+    with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+      report = tartvm.Report(folder, {})
+      with mock.patch.object(vmtest, "start", return_value=(vm, app, report, None, "base")), \
+           mock.patch.object(vmtest, "machines", return_value=dict.fromkeys(known)), \
+           mock.patch.object(vmtest, "fingerprint", side_effect=["a", "b" if changed else "a"]), \
+           mock.patch.object(vmtest, "app_info", return_value={"CFBundleShortVersionString": "0.0.1"}), \
+           mock.patch.multiple(vmtest, install_release=mock.DEFAULT, open_past_gatekeeper=mock.DEFAULT, rebuild=mock.DEFAULT,
+                               restart=mock.DEFAULT, uninstall=mock.DEFAULT):
+        code = vmtest.run(mock.Mock(profile="clean"), Path(folder), None)
+      vm.destroy.assert_called_once()
+      return code, json.loads((Path(folder) / "lifecycle.json").read_text())
+
+  def test_verdicts(self):
+    for fail, code, result in ((None, 0, "PASS"), (tartvm.Skipped("a password"), 3, "INCOMPLETE"), (tartvm.Failed("no"), 1, "FAIL")):
+      got, data = self.run_with(fail)
+      self.assertEqual((got, data["verdict"], data["exit code"]), (code, result, code))
+      self.assertEqual(data["kind"], "Lifecycle")
+
+  def test_a_clone_left_behind_or_a_changed_template_is_a_failure(self):
+    self.assertEqual(self.run_with(known=["vmtest-x"])[0], 1)
+    self.assertEqual(self.run_with(changed=True)[0], 1)
+
+  def test_both_reports_have_one_form(self):
+    app = mock.Mock(functions={"reads": ("a",)}, apart=())
+    app.name = "App"
+    with tempfile.TemporaryDirectory() as folder:
+      path = functional.save_verdict(Path(folder), "Functional", app, "PASS", 0, [], {})
+      self.assertEqual(set(json.loads(path.read_text())), set(self.run_with()[1]))
+
+
+class FunctionalTest(unittest.TestCase):
+  FUNCTIONS = {"reads": ("a", "b"), "stops": ("c",)}
+
+  def verdict(self, code=0, functions=FUNCTIONS, **results):
+    rows = functional.judge(functions, [{"id": name, "result": result} for name, result in results.items()])
+    return functional.verdict(rows, code)
+
+  def test_pass_needs_every_check_of_every_function(self):
+    self.assertEqual(self.verdict(a="passed", b="passed", c="passed"), "PASS")
+    self.assertEqual(self.verdict(a="passed", b="passed", c="skipped"), "INCOMPLETE")
+    self.assertEqual(self.verdict(a="passed", c="passed"), "INCOMPLETE")
+    self.assertEqual(self.verdict(a="passed", b="failed", c="passed"), "FAIL")
+    self.assertEqual(self.verdict(a="passed", b="fine", c="passed"), "FAIL")
+
+  def test_a_function_without_a_check_is_no_pass(self):
+    self.assertEqual(self.verdict(functions={"reads": ("a",), "new": ()}, a="passed"), "INCOMPLETE")
+    self.assertEqual(self.verdict(functions={}), "INCOMPLETE")
+
+  def test_the_exit_code_of_the_script_counts(self):
+    for code, expected in ((1, "FAIL"), (3, "INCOMPLETE"), (143, "FAIL"), (-9, "FAIL")):
+      self.assertEqual(self.verdict(code, a="passed", b="passed", c="passed"), expected)
+
+  def test_two_results_with_one_name_do_not_hide_a_failure(self):
+    checks = [{"id": "a", "result": "failed"}, {"id": "a", "result": "passed"}]
+    self.assertEqual(functional.judge({"reads": ("a",)}, checks)[0]["result"], "failed")
+
+  def script(self, body):
+    """Runs a made-up scripts/test-vm.py in a repository of its own."""
+    app = mock.Mock(functions={"reads": ("a",)}, apart=("a real device",))
+    app.name = "App"
+    with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as output:
+      repo = Path(folder).resolve()
+      (repo / "build/vm/old").mkdir(parents=True)
+      (repo / "build/vm/old/report.json").write_text('{"checks": [{"id": "a", "result": "passed"}]}')
+      if body is not None:
+        (repo / "scripts").mkdir()
+        (repo / functional.SCRIPT).write_text(
+          "import json, pathlib, sys\nroot = pathlib.Path(__file__).parent.parent / 'build/vm/new'\n"
+          "def report(result):\n  root.mkdir()\n"
+          "  (root / 'report.json').write_text(json.dumps({'checks': [{'id': 'a', 'result': result}]}))\n"
+          "  print(root / 'report.md')\n" + body)
+      return functional.functional(app, repo, "base"), output.getvalue()
+
+  def test_run_of_a_script(self):
+    self.assertEqual(self.script("report('passed')")[0], 0)
+    self.assertEqual(self.script("report('skipped')\nsys.exit(3)")[0], 3)
+    self.assertEqual(self.script("report('failed')\nsys.exit(1)")[0], 1)
+    self.assertEqual(self.script("sys.exit(2)")[0], 2)
+
+  def test_an_old_report_is_not_taken_for_a_new_one(self):
+    self.assertEqual(self.script("pass")[0], 1)
+    self.assertEqual(self.script("print(root.parent / 'old/report.md')")[0], 1)
+
+  def test_a_report_of_a_parallel_run_is_not_judged(self):
+    other = "other = root.parent / 'other'\nother.mkdir()\n(other / 'report.json').write_text('{\"checks\": []}')\n"
+    self.assertEqual(self.script(other + "report('passed')")[0], 0)
+    self.assertEqual(self.script("report('passed')\n" + other + "print('/tmp/elsewhere/report.md')")[0], 1)
+
+  def test_a_path_from_the_root_of_the_repository(self):
+    self.assertEqual(self.script("root.mkdir()\n(root / 'report.json').write_text('{\"checks\": [{\"id\": \"a\", \"result\": "
+                                 "\"passed\"}]}')\nprint('build/vm/new/report.md')")[0], 0)
+
+  def test_a_build_folder_that_is_a_link(self):
+    self.assertEqual(self.script("build = root.parent.parent\nbuild.rename(build.with_name('elsewhere'))\n"
+                                 "build.symlink_to('elsewhere')\nreport('passed')")[0], 0)
+
+  @contextlib.contextmanager
+  def long_script(self, line):
+    """A script that would run for 20 s. While it cleans up it prints more than a pipe holds and a second signal arrives."""
+    with tempfile.TemporaryDirectory() as folder:
+      done, script = Path(folder) / "done", Path(folder) / "script.py"
+      script.write_text("import os, signal, sys, time\nsignal.signal(signal.SIGTERM, lambda *_: sys.exit(143))\ntry:\n"
+                        f"  {line}\n  time.sleep(20)\nfinally:\n  os.kill(os.getppid(), signal.SIGTERM)\n  time.sleep(0.5)\n"
+                        f"  print('x' * 200000, flush=True)\n  open({str(done)!r}, 'w')\n")
+      started = time.monotonic()
+      with contextlib.redirect_stdout(io.StringIO()):
+        yield [sys.executable, str(script)]
+      self.assertTrue(done.exists())
+      self.assertLess(time.monotonic() - started, 15)
+
+  def test_a_signal_lets_the_script_clean_up(self):
+    for number in (signal.SIGINT, signal.SIGTERM):
+      with self.long_script(f"os.kill(os.getppid(), {int(number)})") as command:
+        self.assertEqual(functional.execute(command)[0], 143)
+
+  def test_the_script_does_not_go_on_when_its_output_is_lost(self):
+    with self.long_script("print('PASSED', flush=True)") as command, \
+         mock.patch("builtins.print", side_effect=BrokenPipeError), self.assertRaises(BrokenPipeError):
+      functional.execute(command)
+
+  def test_an_app_without_a_script_is_not_tested(self):
+    code, output = self.script(None)
+    self.assertEqual(code, 3)
+    self.assertIn("Functional INCOMPLETE: 0 of 1", output)
+    self.assertIn("APART   a real device", output)
+
+  def test_every_function_names_checks_of_the_script(self):
+    script = (vmtest.ROOT / functional.SCRIPT).read_text()
+    self.assertTrue(App.functions and App.apart)
+    for title, checks in App.functions.items():
+      for name in checks:
+        # Some scripts put "stable-" or "candidate-" in front of the name of a check.
+        self.assertTrue(any(f'"{word}"' in script for word in (name, name.partition("-")[2])), (title, name))
+
+
+class LauncherTest(unittest.TestCase):
+  def test_unknown_command_starts_nothing(self):
+    result = subprocess.run([str(vmtest.ROOT / "scripts/vm-test.sh"), "erase"], capture_output=True)
+    self.assertEqual(result.returncode, 2)
+
+
+if __name__ == "__main__":
+  unittest.main()

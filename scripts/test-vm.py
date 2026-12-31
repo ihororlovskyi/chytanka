@@ -26,7 +26,9 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
 import signing  # noqa: E402
-from tartvm import Failed, NotApplicable, Refused, Report, Skipped, VM, check_host, fingerprint, heard, machines  # noqa: E402
+from auth import allow_privacy  # noqa: E402
+from sound import heard  # noqa: E402
+from tartvm import Failed, NotApplicable, Refused, Report, VM, check_host, fingerprint, machines  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = "/Applications/Chytanka.app"
@@ -449,7 +451,7 @@ def check_installer(vm, app, tag):
   return f"{old} -> {new}, then removed"
 
 
-# Reading a selection, only in a clone of the VM where the owner allowed Accessibility
+# Reading a selection, in a clone where Accessibility is allowed
 
 
 def check_trusted(vm, app, archive, info):
@@ -461,6 +463,15 @@ def check_trusted(vm, app, archive, info):
   if new["AppCommit"] != info["AppCommit"] or new["CFBundleVersion"] == old["CFBundleVersion"]:
     raise Failed("the candidate was not installed, or it is the build of the template")
   return launch_trusted(vm, app) + f": build {old['CFBundleVersion']} ({old['AppCommit']}) replaced by {new['CFBundleVersion']} ({new['AppCommit']})"
+
+
+def check_allowed(vm, app, archive):
+  """In the clean VM: the permission is given in this clone, without a password and without the test certificate."""
+  path = vm.put(archive, "candidate.zip")
+  vm.run(f"ditto -x -k {path} /Applications && open {APP}")
+  allow_privacy(vm, "Chytanka", "Accessibility")
+  app.quit()
+  return launch_trusted(vm, app)
 
 
 def launch_trusted(vm, app):
@@ -585,11 +596,14 @@ def check_trust_after_restart(vm, app):
   return launch_trusted(vm, app) + ", " + check_selection(vm, app, "selection-restart")
 
 
-def selection_checks(args, output, report, work, info):
-  vm = VM(READY, clone_name("selection"), output)
+def selection_checks(args, output, report, work, info, archive):
+  ready = READY in machines() and signing.exists()
+  template = READY if ready else args.template
+  vm = VM(template, clone_name("selection"), output)
   app = Chytanka(vm)
   bodies = [
-    ("trusted", "Accessibility kept by the new build", lambda: check_trusted(vm, app, test_copy(work), info)),
+    ("trusted", "Accessibility kept by the new build", lambda: check_trusted(vm, app, test_copy(work), info)) if ready else
+    ("trusted", "Accessibility allowed in the clean VM", lambda: check_allowed(vm, app, archive)),
     ("voice", "voice and its sample by sound", lambda: check_voice(vm, app, True)),
     ("text", "reading a selection in TextEdit", lambda: check_selection(vm, app)),
     ("browser", "reading a selection in Safari", lambda: check_browser_selection(vm, app)),
@@ -603,14 +617,8 @@ def selection_checks(args, output, report, work, info):
     for name, title, body in bodies:
       report.check("selection-" + name, "candidate: " + title, body, () if name == "trusted" else ["selection-trusted"])
 
-  if READY not in machines() or not signing.exists():
-    def missing():
-      raise Skipped(f"no {READY}: macOS asks for the password of an administrator to allow Accessibility. "
-                    "Once: scripts/test-vm.py identity, then prepare")
-    bodies = [(name, title, missing) for name, title, _ in bodies]
-    return check_all()
-  check_host(READY)
-  original = fingerprint(READY)
+  check_host(template)
+  original = fingerprint(template)
   try:
     vm.start()
     report.vm, report.on_failure = vm, lambda: "\n".join(app.log())
@@ -619,8 +627,10 @@ def selection_checks(args, output, report, work, info):
     report.vm = None
     vm.destroy()
   report.facts["selection clone deleted"] = not vm.created
-  report.facts[READY + " unchanged"] = fingerprint(READY) == original
-  report.facts["test certificate sha1"] = signing.fingerprint()
+  report.facts["selection template"] = template
+  report.facts["selection template unchanged"] = fingerprint(template) == original
+  if ready:
+    report.facts["test certificate sha1"] = signing.fingerprint()
 
 
 # Commands
@@ -726,14 +736,14 @@ def run(args, output, work):
   finally:
     report.vm = None
     vm.destroy()
-  selection_checks(args, output, report, work, info)
+  selection_checks(args, output, report, work, info, archive)
   facts["finished"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
   facts["template unchanged"] = fingerprint(args.template) == original
   facts["test clones deleted"] = not vm.created and facts.pop("selection clone deleted", True)
   report.save()
   counts = report.counts()
   print(", ".join(f"{count} {name}" for name, count in counts.items()) + f"\n{output}/report.md")
-  if counts["failed"] or not facts["template unchanged"] or not facts["test clones deleted"] or facts.get(READY + " unchanged") is False:
+  if counts["failed"] or not facts["template unchanged"] or not facts["test clones deleted"] or facts["selection template unchanged"] is False:
     return 1
   if report.untested():
     print("NOT TESTED: " + ", ".join(report.untested()))
@@ -802,8 +812,7 @@ def main():
     return 2
   finally:
     shutil.rmtree(work, ignore_errors=True)
-    for name in (".ui", ".hear"):
-      (output / name).unlink(missing_ok=True)
+    shutil.rmtree(output / ".tools", ignore_errors=True)
 
 
 if __name__ == "__main__":

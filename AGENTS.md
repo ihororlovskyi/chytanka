@@ -5,7 +5,7 @@ the app is in `Sources/chytanka`, the logic without a user interface in `Sources
 
 ## Work and checks
 
-1. Before a commit run what CI runs: `swift test` and
+1. Before a commit run what CI runs: `python3 scripts/vm/test_vmtest.py`, `swift test` and
    `plutil -lint Resources/Info.plist Resources/uk.lproj/Localizable.strings`.
 1. To try a change, run `scripts/build-app.sh` and ask the user to quit the installed Chytanka before
    you open `build/Chytanka.app`: two running copies both answer Control-Escape. Both share one
@@ -15,14 +15,20 @@ the app is in `Sources/chytanka`, the logic without a user interface in `Sources
    rules for the test certificate are in `scripts/vm/README.md`.
 1. `README.md` and `README.uk.md` say the same in two languages: change both.
 1. The version is in `package.json` and twice in `Resources/Info.plist`: change all three together.
-1. To test the app in a disposable macOS VM run `scripts/vm-test.sh run --candidate <.app or ZIP>` from
-   the root of this repository (`scripts/build-app.sh --archive` builds the ZIP): install, permissions
-   without a password or a person, update, restart, uninstall. `Lifecycle PASS` means only that; its
-   functions are tested by `scripts/vm-test.sh functional`, which runs `scripts/test-vm.py` of this
-   repository. While that script is missing or skips a scenario, the result is `INCOMPLETE`, which is no
-   pass. `open` keeps the VM in a window for a manual check. It needs Tart and a checkout of macOS Hub,
-   `ihororlovskyi/macos-aiassist`: on a new Mac start with `scripts/vm-test.sh setup`. Requirements and
-   limits are in `vm/README.md` of the hub.
+1. Test the app in a disposable macOS VM, on your own and from this repository alone:
+   1. `scripts/vm-test.sh doctor` says what is missing. It checks that `.env/.env` exists, that Git ignores it and
+      that `TART_USERNAME` and `TART_USER_PASSWORD` are set, without showing a value. `scripts/vm/README.md` says
+      how to make the file on a new Mac. When both are set, never ask the user for them again.
+   1. `scripts/vm-test.sh run --candidate <.app or ZIP>` tests the life cycle (install, Accessibility, update, restart, uninstall),
+      `scripts/vm-test.sh functional` what the app does.
+   1. `Lifecycle PASS` and `Functional PASS` are two results, and `INCOMPLETE` is no pass: name what was not
+      tested. `open` keeps the VM in a window for a person,
+   with sound and without the microphone of the Mac.
+   1. When macOS wants a person, do not get around it: report that one blocker. Never use an account or a password
+      of the Mac itself, never print a value of `.env/.env` and never commit the file.
+   1. macOS allows two running VMs: never stop or change one you did not start.
+1. The runner has tests of its own, which need no VM and run in CI: `python3 scripts/vm/test_vmtest.py`. A new
+   function of the app needs its check in `scripts/test-vm.py` and its line in `scripts/vm/app.py`.
 
 ## Git and replies
 
