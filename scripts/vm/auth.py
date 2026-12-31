@@ -38,7 +38,8 @@ def ask_person(vm, name, permission):
             f"there (TART_USER_PASSWORD of .env/.env, never the one of this Mac) and choose Modify Settings. Waiting {ANSWER // 60} "
             "minutes.", flush=True)
       try:
-        vm.wait_for("the answer of a person", lambda: not question(), ANSWER)
+        # Twice, because a window that is just being drawn can be missing for a moment.
+        vm.wait_for("the answer of a person", lambda: not question() and not time.sleep(2) and not question(), ANSWER)
       except Failed:
         raise Skipped(f"nobody answered whether {name} may have {permission}")
       time.sleep(2)

@@ -86,6 +86,8 @@ A window of the VM opens at the right switch. Type the password of the user of t
 your Mac) and choose Modify Settings. The VM is kept as `chytanka-ready`. While it exists, `functional` signs a copy of the
 candidate with the certificate of `identity` and installs it over the build in a clone, and macOS keeps the permission.
 
+`scripts/test-vm.py --clean` leaves that VM and the certificate alone and tests everything but selections.
+
 For `run --profile ready` the same is done with `scripts/vm-test.sh prepare --candidate <.app or ZIP>`, which keeps
 `vmtest-chytanka-ready`. That permission holds for this very build and for builds signed with the same certificate.
 
