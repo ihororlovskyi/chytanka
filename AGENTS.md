@@ -12,6 +12,11 @@ the app is in `Sources/chytanka`, the logic without a user interface in `Sources
    Accessibility grant, so do not reset it with `tccutil` unless the user asks.
 1. `README.md` and `README.uk.md` say the same in two languages: change both.
 1. The version is in `package.json` and twice in `Resources/Info.plist`: change all three together.
+1. To test the app in a disposable macOS VM run `scripts/vm-test.sh run --candidate <.app or ZIP>` from
+   the root of this repository (`scripts/build-app.sh --archive` builds the ZIP). It gives the app its
+   permissions in the VM without a password or a person; `open` keeps the VM in a window for a manual
+   check. It needs Tart and a checkout of macOS Hub, `ihororlovskyi/macos-aiassist`: on a new Mac start
+   with `scripts/vm-test.sh setup`. Requirements and limits are in `vm/README.md` of the hub.
 
 ## Git and replies
 
