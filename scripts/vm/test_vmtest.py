@@ -145,6 +145,35 @@ class CloneTest(unittest.TestCase):
       self.assertEqual(deleted, [True] if left else [])
       self.assertEqual(self.destroy(vm), [])
 
+  def test_a_clone_that_cannot_be_deleted_is_not_tried_again_without_the_lock(self):
+    vm = tartvm.VM("base", "vmtest-x", "/tmp")
+    answers = {"clone": mock.Mock(returncode=1, stderr=b"no"), "stop": mock.Mock(returncode=0), "delete": mock.Mock(returncode=1, stderr=b"busy")}
+    with mock.patch.object(tartvm, "machines", side_effect=[{}, {"vmtest-x": {}}]), \
+         mock.patch.object(tartvm, "one_at_a_time", contextlib.nullcontext), \
+         mock.patch.object(tartvm, "tart", side_effect=lambda command, *_, **__: answers[command]), \
+         contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(tartvm.Refused):
+      vm.start()
+    self.assertIn("vmtest-x may be left", errors.getvalue())
+    self.assertEqual(self.destroy(vm), [])
+
+  def test_setup_makes_its_vm_under_the_lock_and_downloads_without_it(self):
+    calls, locked = [], []
+
+    @contextlib.contextmanager
+    def lock():
+      locked.append(True)
+      yield
+      locked.clear()
+
+    def tart(command, *_, **__):
+      calls.append((command, bool(locked)))
+      return mock.Mock(returncode=0)
+
+    with mock.patch.multiple(vmtest, machines=mock.Mock(return_value={}), one_at_a_time=lock, tart=tart, doctor=mock.DEFAULT,
+                             free_disk=mock.Mock(return_value=vmtest.DOWNLOAD_DISK)), contextlib.redirect_stdout(io.StringIO()):
+      vmtest.setup(mock.Mock(template="base", download=True))
+    self.assertEqual(calls, [("pull", False), ("clone", True)])
+
   def test_a_stop_that_hangs_ends_the_process_and_deletes(self):
     vm = tartvm.VM("base", "vmtest-x", "/tmp")
     vm.created, vm.process = True, mock.Mock()
@@ -235,91 +264,69 @@ class ElementsTest(unittest.TestCase):
 
 
 class AuthTest(unittest.TestCase):
-  """Outside a virtual machine nothing may change."""
+  """Only a person allows the app."""
 
   def test_only_in_a_guest(self):
-    for act in (lambda vm: auth.no_administrator(vm).__enter__(), lambda vm: auth.forget_privacy(vm, "x")):
-      vm = mock.Mock()
-      vm.run.return_value.text = "0"
-      with self.assertRaises(tartvm.Failed):
-        act(vm)
-      self.assertEqual(vm.run.call_count, 1)
+    vm = mock.Mock()
+    vm.run.return_value.text = "0"
+    with self.assertRaises(tartvm.Failed):
+      auth.forget_privacy(vm, "x")
+    self.assertEqual(vm.run.call_count, 1)
 
-  def rules(self, broken, error=tartvm.Failed("no")):
-    """Runs the block in a guest where the commands with `broken` fail. Returns the commands and the error."""
-    commands = []
+  def ask(self, question, wait=None):
+    """The question of macOS is open or not, and a person answers or not. Returns what was pressed."""
+    vm = mock.Mock()
+    vm.wait_element.return_value = {"value": "0"}
+    vm.element.side_effect = lambda app, role, name: name == "Modify Settings" and question
+    vm.wait_for.side_effect = wait
+    with mock.patch.object(auth.time, "sleep"), contextlib.redirect_stdout(io.StringIO()) as output:
+      try:
+        auth.ask_person(vm, "App", "Accessibility")
+      finally:
+        self.assertFalse(vm.ui.called)
+        self.pressed = [call.args[2] for call in vm.press.call_args_list]
+    return output.getvalue()
 
-    def run(command, **_):
-      commands.append(command)
-      if broken in command:
-        raise error
-      return mock.Mock(text="1", returncode=0)
+  def test_the_question_waits_for_a_person(self):
+    self.assertIn("Type the password of the user of the VM", self.ask(True))
+    self.assertEqual(self.pressed, ["App_Toggle"])
+    self.assertEqual(self.ask(False), "")
 
-    vm = mock.Mock(run=run)
-    try:
-      with auth.no_administrator(vm):
-        commands.append("BODY")
-    except tartvm.Failed as reason:
-      return commands, str(reason)
-    return commands, ""
+  def test_no_answer_is_no_permission(self):
+    with self.assertRaises(tartvm.Skipped):
+      self.ask(True, tartvm.Failed("Not seen"))
+    self.assertEqual(self.pressed, ["App_Toggle"])
 
-  def test_no_rule_changes_before_all_are_saved(self):
-    commands, reason = self.rules(f"read {auth.RIGHTS[2]}")
-    self.assertTrue(reason)
-    self.assertFalse([command for command in commands if "authorizationdb write" in command])
+  def app(self, *missing):
+    app = App(mock.Mock())
+    lost = mock.Mock(side_effect=missing)
+    return app, mock.patch.multiple(app, create=True, missing=lost, trusted=lambda: not lost(), quit=mock.DEFAULT)
 
-  def test_every_rule_comes_back(self):
-    for broken in ("nothing", f"write {auth.RIGHTS[1]} allow", f"write {auth.RIGHTS[0]} <"):
-      commands, reason = self.rules(broken)
-      self.assertEqual(bool(reason), broken != "nothing")
-      for right in auth.RIGHTS:
-        self.assertTrue([command for command in commands if f"write {right} <" in command], (broken, right))
+  def test_a_missing_permission_is_skipped_and_never_given(self):
+    app, answers = self.app(["Accessibility"])
+    with answers, self.assertRaises(tartvm.Skipped):
+      app.authorize()
 
-  def test_a_silent_guest_does_not_stop_the_other_rules(self):
-    commands, reason = self.rules(f"write {auth.RIGHTS[0]} <", subprocess.TimeoutExpired("tart", 60))
-    self.assertIn(auth.RIGHTS[0], reason)
-    self.assertEqual(len([command for command in commands if " < " in command]), len(auth.RIGHTS))
+  def test_an_update_that_lost_it_waits_for_a_person(self):
+    app, answers = self.app(["Accessibility"], ["Accessibility"])
+    with answers, mock.patch.object(sys.modules["app"], "forget_privacy") as forget, self.assertRaises(tartvm.Skipped):
+      app.new_build()
+    forget.assert_called_once()
+
+  def test_a_permission_lost_later_is_a_failure(self):
+    app, answers = self.app(["Accessibility"])
+    with answers, self.assertRaises(tartvm.Failed):
+      app.confirm()
 
 
-class SoundTest(unittest.TestCase):
-  """`open` gives a person the sound of the VM, and the VM never gets the microphone of the Mac."""
-  ASKED = """tccd[1:2] [com.apple.TCC:access] AUTHREQ_CTX: msgID={0}, service={1}, preflight=yes
-tccd[1:2] [com.apple.TCC:access] AUTHREQ_ATTRIBUTION: msgID={0}, attribution={{accessing={{TCCDProcess: \
-identifier=com.apple.Virtualization.VirtualMachine, pid={2}, auid=501}}, }},
-tccd[1:2] [com.apple.TCC:access] AUTHREQ_RESULT: msgID={0}, authValue={3}, authReason=5
-"""
-
-  def test_only_the_microphone_and_only_this_vm(self):
-    log = (self.ASKED.format("8.1", "kTCCServiceMicrophone", 70, 1) + self.ASKED.format("8.2", "kTCCServiceCamera", 70, 2) +
-           self.ASKED.format("8.3", "kTCCServiceMicrophone", 71, 2) + self.ASKED.format("8.4", "kTCCServiceMicrophone", 70, 0))
-    self.assertEqual(sound.decisions(log, "70"), ["1", "0"])
-    self.assertEqual(sound.decisions(log, "7"), [])
-
-  def answer(self, *answers):
-    vm = sound.SoundVM("base", "vmtest-x", "/tmp", window=True)
-    vm.since, vm.helper = "2026-12-31 14:09:00", "70"
-    with mock.patch.object(vm, "run", return_value=mock.Mock(text="50")), mock.patch.object(sound.time, "sleep"), \
-         mock.patch.object(sound.subprocess, "run"), mock.patch.object(sound, "decisions", return_value=list(answers)):
-      vm.refuse_microphone()
-
-  def test_only_a_clear_refusal_is_enough(self):
-    self.answer("1", "0", "0")
-    for answers in ((), ("1",), ("2",), ("1", "2"), ("0", "2")):
-      with self.assertRaises(tartvm.Refused):
-        self.answer(*answers)
-
-  def test_the_vm_of_open_has_sound_and_no_other(self):
-    self.assertIs(App.window_vm, sound.SoundVM)
-    vm = sound.SoundVM("base", "vmtest-x", "/tmp", window=True)
-    with mock.patch.object(sound, "tart_path", return_value="/x/tart.app/Contents/MacOS/tart"), \
-         mock.patch.object(sound, "helpers", side_effect=[{"1"}, {"1", "2"}, {"1", "2"}]), \
-         mock.patch.object(vm, "stopped", return_value=False), mock.patch.object(sound.subprocess, "run") as run:
-      vm.launch(["--no-clipboard", "--no-audio"])
-    command = run.call_args.args[0]
-    self.assertEqual(command[:2], ["open", "-n"])
-    self.assertIn("--no-clipboard", command)
-    self.assertNotIn("--no-audio", command)
-    self.assertEqual(vm.helper, "2")
+class RulesTest(unittest.TestCase):
+  def test_no_script_changes_how_macos_asks(self):
+    """A question of macOS for an administrator is for a person, also in a VM that is deleted afterwards."""
+    here = Path(__file__).resolve()
+    for path in [here.parent.parent / "test-vm.py", *here.parent.glob("*")]:
+      if path.is_file() and path != here:
+        for sign in (b"authorizationdb", b"--master-disable", b"--global-disable", b"INSERT INTO access"):
+          self.assertFalse(sign in path.read_bytes(), f"{path.name} has {sign.decode()}")
 
 
 class KeepTest(unittest.TestCase):
@@ -388,6 +395,11 @@ class RunTest(unittest.TestCase):
       self.assertEqual((got, data["verdict"], data["exit code"]), (code, result, code))
       self.assertEqual(data["kind"], "Lifecycle")
 
+  def test_an_app_that_waits_for_a_person_is_still_updated_started_and_removed(self):
+    _, data = self.run_with(tartvm.Skipped("a password"))
+    results = {row["checks"][0]: row["result"] for row in data["functions"]}
+    self.assertEqual({name for name, result in results.items() if result == "skipped"}, {"authorize"})
+
   def test_a_clone_left_behind_or_a_changed_template_is_a_failure(self):
     self.assertEqual(self.run_with(known=["vmtest-x"])[0], 1)
     self.assertEqual(self.run_with(changed=True)[0], 1)
@@ -403,7 +415,8 @@ class RunTest(unittest.TestCase):
   def test_a_pass_has_every_step(self):
     _, data = self.run_with()
     self.assertEqual([row["checks"][0] for row in data["functions"]],
-                     ["install", "open", "authorize", "version", "update", "authorize-update", "restart", "uninstall"])
+                     ["install", "open", "authorize", "version", "update", "authorize-update", "restart", "authorize-restart",
+                      "uninstall"])
 
   def test_both_reports_have_one_form(self):
     app = mock.Mock(functions={"reads": ("a",)}, apart=())

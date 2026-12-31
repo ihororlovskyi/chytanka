@@ -1,79 +1,54 @@
-"""The switches of Privacy & Security, moved inside a disposable clone without any password.
+"""The switches of Privacy & Security. Only a person moves them.
 
-Everything here runs in the guest through `sudo` and `security` of macOS, and only after the guest has shown that it
-is a virtual machine. The clone is deleted afterwards; the template and the Mac of the user keep their rules.
+macOS asks for an administrator before it allows an app. The runner types no password, changes no rule of macOS and
+writes nothing into its list of permissions. It can bring the question into the window of a VM and wait for the answer.
 """
-from contextlib import contextmanager
-import subprocess
 import time
 
-from tartvm import Failed, GUEST_DIR, Skipped
+from tartvm import Failed, Skipped
 
 SETTINGS = "com.apple.systempreferences"
 REQUEST = "com.apple.accessibility.universalAccessAuthWarn"
 PANES = {"Accessibility": "Privacy_Accessibility", "Input Monitoring": "Privacy_ListenEvent"}
-# System Settings asks for all four at once when a switch of Privacy & Security moves. With three of them allowed
-# macOS 14.8 still wants a password. To see them: log show --info --predicate 'process == "authd"' in the guest,
-# the line "evaluates 4 rights".
-RIGHTS = ("system.preferences", "system.preferences.security", "com.apple.DiskManagement.reserveKEK",
-          "system.services.directory.configure")
+ANSWER = 60 * 60
 
 
-def only_in_guest(vm):
-  if vm.run("sysctl -n kern.hv_vmm_present", check=False).text != "1":
-    raise Failed("this is no virtual machine, nothing was changed")
+def needs_person(name, permissions):
+  raise Skipped(f"{name} has no {' and no '.join(permissions)}. macOS wants an administrator to allow it, and only a person may "
+                "answer: scripts/vm/README.md, Permissions")
 
 
-@contextmanager
-def no_administrator(vm):
-  """Inside the block System Settings of this clone asks for no administrator. Then its own rules are back."""
-  only_in_guest(vm)
-  folder = f"{GUEST_DIR}/rights"
-  vm.run(f"mkdir -p {folder}")
-  # Nothing changes before every rule is saved.
-  for right in RIGHTS:
-    vm.run(f"security authorizationdb read {right} > {folder}/{right} 2>/dev/null && test -s {folder}/{right}")
-  try:
-    for right in RIGHTS:
-      vm.run(f"sudo -n security authorizationdb write {right} allow")
-    yield
-  finally:
-    # One rule that does not come back must not keep the others from it.
-    lost = []
-    for right in RIGHTS:
-      try:
-        vm.run(f"sudo -n security authorizationdb write {right} < {folder}/{right}")
-      except (Failed, subprocess.TimeoutExpired, OSError):
-        lost.append(right)
-    if lost:
-      raise Failed("macOS did not take back its rules for " + ", ".join(lost))
-
-
-def allow_privacy(vm, name, permission):
-  """The switch of the app in Privacy & Security, moved as a user does it. The app must have asked before."""
+def ask_person(vm, name, permission):
+  """The question of macOS about one switch, open in the window of the VM. The app must have asked before."""
   if vm.element(REQUEST, "AXButton", "Open System Settings"):
     vm.press(REQUEST, "AXButton", "Open System Settings")
     time.sleep(1)
-  with no_administrator(vm):
-    vm.run("killall 'System Settings'", check=False)
-    time.sleep(1.5)
-    vm.run(f"open 'x-apple.systempreferences:com.apple.preference.security?{PANES[permission]}'")
-    switch = name + "_Toggle"
-    if vm.wait_element(SETTINGS, "AXCheckBox", switch, 30)["value"] != "1":
-      time.sleep(1)
-      vm.press(SETTINGS, "AXCheckBox", switch)
-      # The switch moves before macOS has decided, so only the app can say that it worked.
-      time.sleep(3)
-      if vm.element(SETTINGS, "AXButton", "Modify Settings"):
-        vm.screenshot("password-" + permission.lower().replace(" ", "-"))
-        vm.press(SETTINGS, "AXButton", "Cancel")
-        raise Skipped("macOS still asks for a password here, and the runner never types one. Use `open` and allow it by hand")
-      if vm.element(SETTINGS, "AXButton", "Later"):
-        vm.press(SETTINGS, "AXButton", "Later")
-    vm.run("killall 'System Settings'", check=False)
+  vm.run("killall 'System Settings'", check=False)
+  time.sleep(1.5)
+  vm.run(f"open 'x-apple.systempreferences:com.apple.preference.security?{PANES[permission]}'")
+  switch = name + "_Toggle"
+  if vm.wait_element(SETTINGS, "AXCheckBox", switch, 30)["value"] != "1":
+    time.sleep(1)
+    vm.press(SETTINGS, "AXCheckBox", switch)
+    time.sleep(3)
+    question = lambda: vm.element(SETTINGS, "AXButton", "Modify Settings")
+    if question():
+      vm.screenshot("question-" + permission.lower().replace(" ", "-"))
+      print(f"The window of the VM {vm.name} asks whether {name} may have {permission}. Type the password of the user of the VM "
+            f"there (TART_USER_PASSWORD of .env/.env, never the one of this Mac) and choose Modify Settings. Waiting {ANSWER // 60} "
+            "minutes.", flush=True)
+      try:
+        vm.wait_for("the answer of a person", lambda: not question(), ANSWER)
+      except Failed:
+        raise Skipped(f"nobody answered whether {name} may have {permission}")
+      time.sleep(2)
+    if vm.element(SETTINGS, "AXButton", "Later"):
+      vm.press(SETTINGS, "AXButton", "Later")
+  vm.run("killall 'System Settings'", check=False)
 
 
 def forget_privacy(vm, bundle):
   """Rows of an earlier build look the same and allow nothing."""
-  only_in_guest(vm)
+  if vm.run("sysctl -n kern.hv_vmm_present", check=False).text != "1":
+    raise Failed("this is no virtual machine, nothing was changed")
   vm.run(f"tccutil reset All {bundle}")

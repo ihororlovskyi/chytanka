@@ -24,6 +24,9 @@ the app is in `Sources/chytanka`, the logic without a user interface in `Sources
    1. `Lifecycle PASS` and `Functional PASS` are two results, and `INCOMPLETE` is no pass: name what was not
       tested. `open` keeps the VM in a window for a person,
    with sound and without the microphone of the Mac.
+   1. macOS asks for an administrator before it allows Accessibility. Only a person answers, once, in the window that
+      `prepare` opens (`scripts/vm/README.md`, Permissions). Never type the password into it, never change the rules of
+      macOS for it, also not in a VM: without the answer the result is `INCOMPLETE`.
    1. When macOS wants a person, do not get around it: report that one blocker. Never use an account or a password
       of the Mac itself, never print a value of `.env/.env` and never commit the file.
    1. macOS allows two running VMs: never stop or change one you did not start.

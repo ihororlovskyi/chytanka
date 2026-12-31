@@ -1,7 +1,7 @@
 # VM tests of Chytanka
 
-They install Chytanka in a disposable macOS VM, give it Accessibility, check it and delete the VM.
-No person and no password take part. The Mac you work on is not touched: `run` and `functional` open no window on it, and its
+They install Chytanka in a disposable macOS VM, check it and delete the VM. Accessibility is given by a person, once, in a VM
+that is kept for that: see [Permissions](#permissions). The Mac you work on is not touched: `run` and `functional` open no window on it, and its
 clipboard, folders, Keychain and permissions are not shared with the VM.
 
 Everything the tests need is in this repository.
@@ -27,7 +27,7 @@ Everything the tests need is in this repository.
 
 Nothing starts without the file. The tests read the name from it and compare it with the user of the guest. Of the password they
 only check that it is there: nothing they do needs it, and they never type, print or copy it. It is for a person who works in
-the window of `open`. The VM itself is described in [app.py](app.py).
+the window of `open` or `prepare`. The VM itself is described in [app.py](app.py).
 
 ## Every day
 
@@ -37,7 +37,7 @@ scripts/vm-test.sh run --candidate <path>   # the same with an .app or its ZIP a
 scripts/vm-test.sh functional               # what the app does, for the last commit
 scripts/vm-test.sh functional --candidate <commit, .app or ZIP>
 scripts/vm-test.sh open --candidate <path>  # the same installation in a window, for a person
-scripts/vm-test.sh prepare                  # once: keeps a VM with the released app ready to use
+scripts/vm-test.sh prepare --candidate <path>  # once: a person allows this build in the window of a VM that is kept
 scripts/vm-test.sh run --profile ready      # starts from that VM instead of the clean one
 ```
 
@@ -69,25 +69,29 @@ the same fields in both, `contract`, `app`, `kind`, `verdict`, `exit code`, `ver
 
 `APART` in the output names what no VM can show: physical speakers and headphones, cloud and HolosTTS voices, real agents. Check that on a Mac.
 
-## Reading a selection
+## Permissions
 
-System Settings asks for an administrator before it moves the switch of Accessibility. The runner types no password. Inside
-the clone, and only after the guest has said that it is a virtual machine, it lets System Settings change without one
-(`security authorizationdb`), moves the switch in the window as a user does, and puts the rules of macOS back. The proof is the
-log line `accessibility trusted: true` of the app. When macOS asks for a password all the same, the check is `skipped`: use
-`open` and allow it by hand. Tried with macOS 14.8 in the VM; `RIGHTS` in `auth.py` says how to see what another macOS asks for.
+macOS asks for an administrator before it allows Accessibility. This question is for a person. The runner types no password,
+changes no rule of macOS and writes nothing into its list of permissions, also not in a VM that is deleted. In a clean VM
+everything that needs the permission is `skipped`, the rest is tested, and both verdicts are `INCOMPLETE`.
 
-So a clean VM is enough. One more thing can be tested after a preparation: that an *update* keeps the permission, as it does
-between two candidates signed with one certificate. A person allows Accessibility once in a VM that is then only cloned:
+For `functional` a person allows Accessibility once in a VM that is then only cloned:
 
 ```sh
 scripts/test-vm.py identity
 scripts/test-vm.py prepare --candidate HEAD
 ```
 
-A window of the VM opens at the right switch. Type the password of the user of the VM (the image documents it, it is
-not the one of your Mac) and choose Modify Settings. The VM is kept as `chytanka-ready`. While it exists, `functional` signs a
-copy of the candidate with the certificate of `identity` and installs it over the build in a clone.
+A window of the VM opens at the right switch. Type the password of the user of the VM (`TART_USER_PASSWORD`, never the one of
+your Mac) and choose Modify Settings. The VM is kept as `chytanka-ready`. While it exists, `functional` signs a copy of the
+candidate with the certificate of `identity` and installs it over the build in a clone, and macOS keeps the permission.
+
+For `run --profile ready` the same is done with `scripts/vm-test.sh prepare --candidate <.app or ZIP>`, which keeps
+`vmtest-chytanka-ready`. That permission holds for this very build and for builds signed with the same certificate.
+
+The proof is the log line `accessibility trusted: true` of the app.
+
+## Reading a selection
 
 That a text was spoken is proved by sound: the guest records what it plays, `say` reads the same sentences with the
 same voice, and the spectra are compared. A sentence that was read scores above 0.85, one that was not below 0.75.

@@ -1,5 +1,5 @@
 """What the tests have to know about Chytanka: its names, its VM, and how it shows that macOS lets it work."""
-from auth import allow_privacy, forget_privacy
+from auth import ask_person, forget_privacy, needs_person
 from sound import SoundVM
 from tartvm import Failed
 
@@ -33,6 +33,8 @@ class App:
   # What no VM can show. A person checks it on a Mac, and no result here speaks about it.
   apart = ("sound of real speakers and headphones", "OpenAI and Gemini voices, translation", "HolosTTS voices",
            "summaries of real agents")
+  PERMISSIONS = ("Accessibility",)
+  ALLOWED = "the app logs accessibility trusted: true"
 
   def __init__(self, vm):
     self.vm = vm
@@ -56,28 +58,38 @@ class App:
     self.vm.press(self.bundle, "AXMenuBarItem", "")
     self.vm.press(self.bundle, "AXMenuItem", item)
 
-  def authorize(self):
-    """Gives the app what it needs and returns what the app says about it."""
-    self.quit()
-    forget_privacy(self.vm, self.bundle)
-    self.open()
-    allow_privacy(self.vm, self.name, "Accessibility")
-    return self.confirm()
-
-  # macOS takes an update for another app.
-  new_build = authorize
-
-  def confirm(self):
-    """What the app says about its permission, without giving it again."""
+  def trusted(self):
     self.quit()
     since = self.vm.run("sleep 1; date '+%Y-%m-%d %H:%M:%S'").text
     self.open()
     query = (f"/usr/bin/log show --start '{since}' --info --style compact "
              f"--predicate 'subsystem == \"{self.bundle}\"' | grep -o 'accessibility trusted: [a-z]*' | tail -1")
-    line = self.vm.wait_for("the app logs its permission", lambda: self.vm.run(query, check=False).text, 30)
-    if not line.endswith("true"):
-      raise Failed(line)
-    return "the app logs " + line
+    return self.vm.wait_for("the app logs its permission", lambda: self.vm.run(query, check=False).text, 30).endswith("true")
+
+  def authorize(self):
+    """What the app logs about its permission. Nothing here gives it."""
+    if not self.trusted():
+      needs_person(self.name, self.PERMISSIONS)
+    return self.ALLOWED
+
+  def confirm(self):
+    """The same where the permission was there before, so a missing one is a failure."""
+    if not self.trusted():
+      raise Failed("the app lost Accessibility")
+    return self.ALLOWED
+
+  def ask_person(self):
+    self.open()
+    ask_person(self.vm, self.name, "Accessibility")
+    return self.confirm()
+
+  def new_build(self):
+    """The same for an update, which macOS can take for another app."""
+    if not self.trusted():
+      # The row of the old build would stand in the way of a person who allows the new one.
+      self.quit()
+      forget_privacy(self.vm, self.bundle)
+    return self.authorize()
 
   def settings(self):
     self.open()
