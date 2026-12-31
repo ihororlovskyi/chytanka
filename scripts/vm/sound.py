@@ -44,6 +44,12 @@ def decisions(log, helper):
   return answers
 
 
+def may_ask_for_microphone(app):
+  """Without this entitlement macOS refuses the microphone to every VM of this Tart, from its first moment on."""
+  result = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", str(app)], capture_output=True)
+  return result.returncode != 0 or not result.stdout or b"com.apple.security.device.audio-input" in result.stdout
+
+
 class SoundVM(VM):
   """A VM a person can hear. It stops when macOS lets it use the microphone, or does not say that it refuses."""
 
@@ -51,6 +57,8 @@ class SoundVM(VM):
     app = Path(tart_path()).resolve().parents[2]
     if app.suffix != ".app":
       raise Refused(f"sound needs tart.app, and {tart_path()} is not inside one")
+    if may_ask_for_microphone(app):
+      raise Refused("this Tart may ask for the microphone of the Mac, or does not say what it may, so no VM with sound was started")
     home = ["--env", "TART_HOME=" + os.environ["TART_HOME"]] if "TART_HOME" in os.environ else []
     before, self.since = helpers(), time.strftime("%Y-%m-%d %H:%M:%S")
     subprocess.run(["open", "-n", "-a", str(app), *home, "--args", "run", *(item for item in options if item != "--no-audio"), self.name],

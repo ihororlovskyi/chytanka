@@ -107,7 +107,8 @@ Tart has one switch for both directions: `--no-audio` takes the sound and the mi
    could lend it the microphone. Before you get the VM the runner makes the guest play a quiet sound and reads what macOS
    decided about the microphone. Unless macOS says that it refuses, the VM is stopped.
 
-This was seen with Tart 2.43 on macOS 14.5: Tart has no entitlement for the microphone, so macOS refuses without asking.
+This was seen with Tart 2.43 on macOS 14.5: Tart has no entitlement for the microphone, so macOS refuses without asking. The
+runner looks for that entitlement first and starts no VM with sound when a Tart has it.
 
 ## The test certificate
 
@@ -147,7 +148,8 @@ and no `.env/.env`, runs in the CI of every pull request, and a failure makes th
 `run` and `functional` are a stage of their own on an Apple Silicon Mac. A green CI is no proof of them.
 
 Later that Mac can be a runner of its own. On a dedicated Apple Silicon Mac the same commands work
-without a person: `doctor` ends with 2 while something is missing, `--wait` queues, the exit codes are above, and `build/vm`
+without a person: `doctor` ends with 2 while something is missing and with 0 when only both
+places are `BUSY`, `--wait` queues, the exit codes are above, and `build/vm`
 is the artifact to keep. The user of that Mac has to be logged in. Run one job at a time, and never one for a pull request of a
 stranger: a build runs its code on that Mac before the VM starts.
 

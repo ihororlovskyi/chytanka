@@ -27,7 +27,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
 import signing  # noqa: E402
 from sound import heard  # noqa: E402
-from tartvm import Failed, NotApplicable, Refused, Report, Skipped, VM, check_host, fingerprint, machines  # noqa: E402
+from tartvm import Failed, NotApplicable, Refused, Report, Skipped, VM, check_host, fingerprint, machines, tart  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = "/Applications/Chytanka.app"
@@ -414,6 +414,18 @@ def upgrade(vm, app, archive, version):
   return "brew upgrade" + (", which waits at the Gatekeeper warning until the user closes it" if running else "")
 
 
+def place(vm, app, archive, info):
+  """The candidate is there, whether or not brew sees a newer version in it. Its functions are tested either way."""
+  if app.info() == info:
+    return "by the update"
+  vm.run("pkill -x chytanka", check=False)
+  vm.wait_for("the app quits", lambda: not app.running())
+  path = vm.put(archive, "candidate.zip")
+  # The mark of a download, which brew sets too: Gatekeeper has to ask at the first open.
+  vm.run(f"rm -rf {APP} && ditto -x -k {path} /Applications && xattr -w com.apple.quarantine '0081;00000000;Homebrew Cask;' {APP}")
+  return "straight from its archive, without brew"
+
+
 def check_kept(vm, before):
   after = plistlib.loads(vm.run(f"defaults export {BUNDLE} -").stdout)
   lost = {key: (value, after.get(key)) for key, value in before.items() if after.get(key) != value}
@@ -459,8 +471,10 @@ def check_trusted(vm, app, archive, info):
   path = vm.put(archive, "candidate.zip")
   vm.run(f"rm -rf {APP} && ditto -x -k {path} /Applications")
   new = app.info()
-  if new["AppCommit"] != info["AppCommit"] or new["CFBundleVersion"] == old["CFBundleVersion"]:
-    raise Failed("the candidate was not installed, or it is the build of the template")
+  if new != info:
+    raise Failed("the candidate was not installed")
+  if new == old:
+    return launch_trusted(vm, app) + ": the very build a person allowed, so no update was tested"
   return launch_trusted(vm, app) + f": build {old['CFBundleVersion']} ({old['AppCommit']}) replaced by {new['CFBundleVersion']} ({new['AppCommit']})"
 
 
@@ -590,7 +604,7 @@ def selection_checks(args, output, report, work, info):
   vm = VM(READY, clone_name("selection"), output)
   app = Chytanka(vm)
   bodies = [
-    ("trusted", "Accessibility kept by the new build", lambda: check_trusted(vm, app, test_copy(work), info)),
+    ("trusted", "Accessibility in a clone of the prepared VM", lambda: check_trusted(vm, app, test_copy(work), info)),
     ("voice", "voice and its sample by sound", lambda: check_voice(vm, app, True)),
     ("text", "reading a selection in TextEdit", lambda: check_selection(vm, app)),
     ("browser", "reading a selection in Safari", lambda: check_browser_selection(vm, app)),
@@ -706,16 +720,17 @@ def run(args, output, work):
     if report.result("stable-restart") == "passed":
       before = plistlib.loads(vm.run(f"defaults export {BUNDLE} -").stdout)
     report.check("candidate-update", "candidate: update with Homebrew", lambda: upgrade(vm, app, archive, version), ["stable-install"])
+    report.check("candidate-install", "candidate: installed", lambda: place(vm, app, archive, info), ["stable-install"])
     commit = full_commit(info.get("AppCommit", "unknown"))
     facts["candidate full commit"] = commit
     report.check("candidate-version", "candidate: version and commit",
-                 lambda: check_version(vm, app, facts, "candidate", commit), ["candidate-update"])
-    report.check("candidate-signature", "candidate: signature", lambda: check_signature(vm), ["candidate-update"])
+                 lambda: check_version(vm, app, facts, "candidate", commit), ["candidate-install"])
+    report.check("candidate-signature", "candidate: signature", lambda: check_signature(vm), ["candidate-install"])
     report.check("candidate-settings", "candidate: settings kept by the update", lambda: check_kept(vm, before),
                  ["candidate-update", "stable-restart"])
     dismiss_permission(vm)
     since = app.mark()
-    report.check("candidate-open", "candidate: first open through Finder", lambda: open_past_gatekeeper(vm, app), ["candidate-update"])
+    report.check("candidate-open", "candidate: first open through Finder", lambda: open_past_gatekeeper(vm, app), ["candidate-install"])
     report.check("candidate-permission", "candidate: request for Accessibility",
                  lambda: check_permission_request(vm, app, since), ["candidate-open"])
     if report.result("candidate-permission") == "passed":
@@ -723,8 +738,10 @@ def run(args, output, work):
       app.settings("General")
       login = vm.element(BUNDLE, "AXCheckBox", "Launch at Login")
       facts["Launch at Login after the update"] = "on" if login and login["value"] == "1" else "off"
-    common_checks(report, vm, app, "candidate", "This version is newer than the latest stable release.", "candidate-permission")
-    report.check("uninstall", "candidate: uninstall with Homebrew", lambda: uninstall(vm, app), ["candidate-update"])
+    newer = facts.get("stable version") != "v" + version
+    common_checks(report, vm, app, "candidate", "This version is newer than the latest stable release." if newer else
+                  "Chytanka is up to date.", "candidate-permission")
+    report.check("uninstall", "candidate: uninstall with Homebrew", lambda: uninstall(vm, app), ["candidate-install"])
     report.check("installer", "install.sh: install, update, uninstall", lambda: check_installer(vm, app, args.previous), ["uninstall"])
   finally:
     report.vm = None
@@ -775,9 +792,15 @@ def prepare(args, output, work):
     print(f"{READY} is ready.")
     return 0
   finally:
-    # Once the password was typed the VM is worth keeping, whatever fails after it.
+    # Once the password was typed the VM is worth keeping, whatever fails after it. It must not keep a place, though.
     if not allowed:
       vm.destroy()
+    elif not vm.stopped():
+      print(f"Stopping {READY}", file=sys.stderr)
+      try:
+        vm.shut_down()
+      except (Failed, subprocess.TimeoutExpired):
+        tart("stop", READY, "--timeout", "20", timeout=90)
 
 
 def main():

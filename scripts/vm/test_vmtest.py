@@ -146,15 +146,18 @@ class CloneTest(unittest.TestCase):
       self.assertEqual(self.destroy(vm), [])
 
   def test_a_clone_that_cannot_be_deleted_is_not_tried_again_without_the_lock(self):
-    vm = tartvm.VM("base", "vmtest-x", "/tmp")
-    answers = {"clone": mock.Mock(returncode=1, stderr=b"no"), "stop": mock.Mock(returncode=0), "delete": mock.Mock(returncode=1, stderr=b"busy")}
-    with mock.patch.object(tartvm, "machines", side_effect=[{}, {"vmtest-x": {}}]), \
-         mock.patch.object(tartvm, "one_at_a_time", contextlib.nullcontext), \
-         mock.patch.object(tartvm, "tart", side_effect=lambda command, *_, **__: answers[command]), \
-         contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(tartvm.Refused):
-      vm.start()
-    self.assertIn("vmtest-x may be left", errors.getvalue())
-    self.assertEqual(self.destroy(vm), [])
+    answers = {"clone": mock.Mock(returncode=1, stderr=b"no"), "stop": mock.Mock(returncode=0),
+               "delete": mock.Mock(returncode=1, stderr=b"busy")}
+    # The clone cannot be deleted, or Tart does not even list the VMs any more.
+    for listed in ({"vmtest-x": {}}, tartvm.Refused("tart list: no")):
+      vm = tartvm.VM("base", "vmtest-x", "/tmp")
+      with mock.patch.object(tartvm, "machines", side_effect=[{}, listed]), \
+           mock.patch.object(tartvm, "one_at_a_time", contextlib.nullcontext), \
+           mock.patch.object(tartvm, "tart", side_effect=lambda command, *_, **__: answers[command]), \
+           contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(tartvm.Refused):
+        vm.start()
+      self.assertIn("vmtest-x may be left", errors.getvalue())
+      self.assertEqual(self.destroy(vm), [])
 
   def test_setup_makes_its_vm_under_the_lock_and_downloads_without_it(self):
     calls, locked = [], []
@@ -307,6 +310,12 @@ class AuthTest(unittest.TestCase):
     with answers, self.assertRaises(tartvm.Skipped):
       app.authorize()
 
+  def test_a_person_who_cancels_is_no_failure_of_the_app(self):
+    app, answers = self.app(*[["Accessibility"]] * 4)
+    with answers, mock.patch.object(sys.modules["app"], "ask_person"), mock.patch.multiple(app, open=mock.DEFAULT, menu=mock.DEFAULT), \
+         self.assertRaises(tartvm.Skipped):
+      app.ask_person()
+
   def test_an_update_that_lost_it_waits_for_a_person(self):
     app, answers = self.app(["Accessibility"], ["Accessibility"])
     with answers, mock.patch.object(sys.modules["app"], "forget_privacy") as forget, self.assertRaises(tartvm.Skipped):
@@ -317,6 +326,14 @@ class AuthTest(unittest.TestCase):
     app, answers = self.app(["Accessibility"])
     with answers, self.assertRaises(tartvm.Failed):
       app.confirm()
+
+
+class MicrophoneTest(unittest.TestCase):
+  def test_no_sound_with_a_tart_that_may_ask_for_the_microphone(self):
+    for code, text, may in ((0, b"<key>com.apple.security.virtualization</key>", False), (1, b"", True), (0, b"", True),
+                            (0, b"<key>com.apple.security.device.audio-input</key>", True)):
+      with mock.patch.object(sound.subprocess, "run", return_value=mock.Mock(returncode=code, stdout=text)):
+        self.assertEqual(sound.may_ask_for_microphone("tart.app"), may)
 
 
 class RulesTest(unittest.TestCase):
