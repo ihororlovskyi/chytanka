@@ -604,8 +604,10 @@ def selection_checks(args, output, report, work, info):
     for name, title, body in bodies:
       report.check("selection-" + name, "candidate: " + title, body, () if name == "trusted" else ["selection-trusted"])
 
-  if READY not in machines() or not signing.exists():
+  if args.clean or READY not in machines() or not signing.exists():
     def missing():
+      if args.clean:
+        raise Skipped("left out by --clean")
       raise Skipped(f"no {READY}: macOS asks for the password of an administrator to allow Accessibility. "
                     "Once: scripts/test-vm.py identity, then prepare")
     bodies = [(name, title, missing) for name, title, _ in bodies]
@@ -783,6 +785,7 @@ def main():
   parser.add_argument("command", nargs="?", choices=["run", "identity", "prepare"], default="run")
   parser.add_argument("--candidate", default="HEAD", help="a commit, a Chytanka.app or its ZIP")
   parser.add_argument("--template", default="sonoma-base", help="the clean VM, only ever cloned")
+  parser.add_argument("--clean", action="store_true", help=f"without {READY} and the test certificate, so without selections")
   parser.add_argument("--previous", default="0.0.11", help="an older release from which install.sh updates")
   args = parser.parse_args()
   if args.command == "identity":
