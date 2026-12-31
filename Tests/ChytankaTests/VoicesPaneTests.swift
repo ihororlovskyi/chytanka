@@ -125,6 +125,9 @@ final class VoicesPaneTests: XCTestCase {
     func starred() -> [String] { rig.pane.controls.filter { $0.value.star.state == .on }.map(\.key) }
     XCTAssertEqual(starred(), [voices[0]], "one star from the start")
     let pool = rig.delegate.pooledVoices
+    XCTAssertNil(VoicePreference(in: rig.defaults).identifier)
+    try rig.row(voices[0]).star.performClick(nil)
+    XCTAssertEqual(VoicePreference(in: rig.defaults).identifier, voices[0], "a click keeps this voice also after a better one is installed")
     try rig.row(voices[1]).star.performClick(nil)
     XCTAssertEqual(starred(), [voices[1]])
     XCTAssertEqual(VoicePreference(in: rig.defaults).identifier, voices[1])
@@ -159,6 +162,9 @@ final class VoicesPaneTests: XCTestCase {
     XCTAssertEqual(rig.delegate.defaultVoice, ash)
     XCTAssertEqual(try rig.row(ash).star.state, .on)
     XCTAssertFalse(rig.delegate.pooledVoices.contains(ash))
+    // Without an answer ready a second question would hang here.
+    try rig.row(ash).star.performClick(nil)
+    XCTAssertEqual(rig.delegate.defaultVoice, ash)
     XCTAssertEqual(rig.requests.all, [], "choosing sends nothing")
   }
 
@@ -216,8 +222,10 @@ final class VoicesPaneTests: XCTestCase {
     var asked: [String] = []
     rig.pane.onAllow = { asked.append($0) }
     rig.delegate.settingsWindow.show(.voices)
+    XCTAssertEqual(rig.pane.keyButtons["OpenAI"]?.isHidden, true, "no Edit before the key is read")
     try await rig.wait { rig.pane.accessButtons["OpenAI"]?.title == "Access needs allow" }
     XCTAssertEqual(rig.pane.keyButtons["OpenAI"]?.title, "Edit", "the key is there")
+    XCTAssertEqual(rig.pane.keyButtons["OpenAI"]?.isHidden, false)
     XCTAssertEqual(asked, [])
     try XCTUnwrap(rig.pane.accessButtons["OpenAI"]).performClick(nil)
     XCTAssertEqual(asked, ["OpenAI"])

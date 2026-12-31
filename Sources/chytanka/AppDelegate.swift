@@ -1215,8 +1215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   /// The star in Settings makes the same choice as the Voices menu.
   func selectDefaultVoice(_ identifier: String) {
     defer { refreshSettings(settingsWindow) }
-    // The voice that already has the star asks for no consent again.
-    if identifier != defaultVoice { choose(VoiceChoice(agent: nil, identifier: identifier)) }
+    choose(VoiceChoice(agent: nil, identifier: identifier))
   }
 
   private func choose(_ choice: VoiceChoice) {

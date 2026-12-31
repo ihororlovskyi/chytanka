@@ -238,6 +238,8 @@ final class VoicesPane: NSView {
     guard let access = group.key else { return all }
     let edit = NSButton(title: access == .missing ? String(localized: "Add Key") : String(localized: "Edit"),
                         target: self, action: #selector(editKey(_:)))
+    // Until the first read says so, nobody knows whether there is a key.
+    edit.isHidden = access == .unknown
     keyButtons[group.title] = edit
     let key = NSStackView(views: [edit])
     key.orientation = .vertical

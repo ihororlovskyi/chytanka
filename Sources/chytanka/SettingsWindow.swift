@@ -141,11 +141,14 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     case .agents: agentsScreen
     case .log: logPane
     }
-    let top = frame.maxY
+    let before = frame
     contentView = content
     setContentSize(content.fittingSize)
-    // Keep the title bar in place when the tabs differ in height.
-    if isVisible { setFrameTopLeftPoint(NSPoint(x: frame.minX, y: top)) }
+    // Keep the title bar in place when the tabs differ in height, unless a taller tab would go behind the Dock.
+    if isVisible {
+      let bottom = frame.height > before.height ? screen?.visibleFrame.minY ?? -.infinity : -.infinity
+      setFrameOrigin(NSPoint(x: frame.minX, y: max(before.maxY - frame.height, bottom)))
+    }
     if opened && page == .voices { onShowVoices?() }
     if opened && page == .log { onShowLog?() }
   }
