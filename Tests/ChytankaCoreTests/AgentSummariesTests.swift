@@ -230,9 +230,9 @@ final class AgentSummariesTests: XCTestCase {
         process.executableURL = URL(fileURLWithPath: command[0])
         process.arguments = Array(command.dropFirst())
       } else {
-        // A stand-in for Codex that starts the hook: only the command line counts.
+        // A stand-in for Codex that starts the hook: only the arguments count. It runs the file in BASH_ENV.
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        process.arguments = ["-c", "exec -a \"$0\" /bin/bash run", (["codex"] + parent).joined(separator: " ")]
+        process.arguments = ["-c", "BASH_ENV=run exec -a codex /bin/bash -s -- \"$@\"", "-"] + parent
         try "\(command.map { "'\($0)'" }.joined(separator: " ")); exit 0\n"
           .write(to: home.appendingPathComponent("run"), atomically: true, encoding: .utf8)
       }
@@ -259,6 +259,8 @@ final class AgentSummariesTests: XCTestCase {
       ("codex", [:], ["-m", "exec", "resume"], true),
       ("codex", [:], ["exec"], false),
       ("codex", [:], ["--profile", "default", "--search", "-c", "a=b", "exec"], false),
+      ("codex", [:], ["-c", "note = \"two words\"", "exec"], false),
+      ("codex", [:], ["-c", "note = \"to exec\"", "please exec this"], true),
       ("codex", ["CLAUDECODE": "1"], [], false),
       ("codex", ["CODEX_THREAD_ID": "outer"], [], false),
     ]

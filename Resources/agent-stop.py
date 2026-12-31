@@ -1,4 +1,5 @@
 """Claude Code, Codex CLI and Pi summary adapter. Never start an app, run a shell or open a transcript."""
+import ctypes
 import errno
 import hashlib
 import json
@@ -89,22 +90,33 @@ def codex_command(arguments):
   return None
 
 
+def process_arguments(pid):
+  # The output of ps does not show where an argument with spaces ends.
+  libc = ctypes.CDLL(None)
+  name, size = (ctypes.c_int * 3)(1, 49, pid), ctypes.c_size_t(0)  # CTL_KERN, KERN_PROCARGS2
+  if libc.sysctl(name, 3, None, ctypes.byref(size), None, 0):
+    return []
+  data = ctypes.create_string_buffer(size.value)
+  if libc.sysctl(name, 3, data, ctypes.byref(size), None, 0):
+    return []
+  # The number of arguments, the path of the program, zeros, then the arguments and the environment.
+  count = int.from_bytes(data.raw[:4], sys.byteorder)
+  rest = data.raw[4:size.value].partition(b"\0")[2].lstrip(b"\0")
+  return [os.fsdecode(argument) for argument in rest.split(b"\0")[:count]]
+
+
 def runs_codex_exec():
   # The agent that starts "codex exec" may clear the environment, but not the command line.
+  pid = os.getppid()
   try:
-    lines = subprocess.run(["/bin/ps", "-axo", "pid=,ppid=,args="], capture_output=True, timeout=1).stdout
-  except (OSError, subprocess.SubprocessError):
-    return False
-  processes = {}
-  for line in lines.decode(errors="replace").splitlines():
-    pid, parent, command = (line.split(None, 2) + ["", "", ""])[:3]
-    processes[pid] = (parent, command)
-  pid = str(os.getppid())
-  # Codex starts the hook itself or through a shell.
-  for _ in range(2):
-    pid, command = processes.get(pid, ("", ""))
-    if re.match(r"(\S*/)?codex(\s|$)", command):
-      return codex_command(command.split()[1:]) in ("exec", "e", "review")
+    # Codex starts the hook itself or through a shell.
+    for _ in range(2):
+      arguments = process_arguments(pid)
+      if arguments and os.path.basename(arguments[0]) == "codex":
+        return codex_command(arguments[1:]) in ("exec", "e", "review")
+      pid = int(subprocess.run(["/bin/ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, timeout=1).stdout)
+  except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+    pass
   return False
 
 
