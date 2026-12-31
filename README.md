@@ -7,6 +7,8 @@ Tiny macOS menu bar app that reads the selected text aloud in Ukrainian.
 Select text in any app and press **Control-Escape**. Press it again to stop.
 **Fn-Control** does the same: press both keys and release them without
 pressing anything else.
+The selected text also goes to the clipboard, and Chytanka clears the selection in apps that allow it through
+Accessibility.
 Click the menu bar tryzub to open the menu. Choose **Read Selection** to read
 the selected text without the shortcut. Clicking the icon during playback opens the menu
 without interrupting speech. Hold **Option** and choose **Stop** to stop immediately. When it stops
@@ -30,10 +32,11 @@ After playback, the usual menu bar icon returns.
 on. While it is off, the icon is gray, nothing is read and the shortcuts do nothing.
 
 English words are transliterated into Ukrainian letters, so the Ukrainian
-voice reads them close to English pronunciation. Use **Settings… → Voice** to choose Lesya or, once downloaded, Lesya (Enhanced).
-**Voices** in the menu changes the same default voice without opening Settings.
+voice reads them close to English pronunciation. Use **Settings… → Voices → Voice** to choose Lesya or, once downloaded, Lesya (Enhanced).
+**Voices** in the menu changes the same default voice without opening Settings. Both lists are sorted by provider:
+**Apple (TTS)**, the optional local voices, **OpenAI (AI)** and **Gemini (AI)**. Check marks lead to the chosen voice.
 Enable **Settings… → Launch at Login** to start Chytanka automatically.
-Under **Settings… → Reading Speed**, choose one pace for Lesya and all OpenAI voices.
+Under **Settings… → Voices → Reading Speed**, choose one pace for Lesya and all OpenAI voices.
 It applies to the next selection. Chytanka adjusts playback speed locally
 for all OpenAI voices.
 
@@ -41,7 +44,7 @@ for all OpenAI voices.
 
 Chytanka uses a local Ukrainian voice by default. To try an OpenAI voice,
 create a project API key in your OpenAI Platform organization and save it
-under **Settings… → Voice → Set or Remove OpenAI API Key…**. In the same list, choose **Marin**, **Cedar**,
+under **Settings… → Voices → Voice → Set or Remove OpenAI API Key…**. In the same list, open **OpenAI (AI)** and choose **Marin**, **Cedar**,
 **Coral**, **Sage** or **Ash**. All five use the same key, stored
 in the Mac's Keychain and kept private from the app's updater. Chytanka
 remembers your choice across launches.
@@ -60,7 +63,7 @@ playback. Select Lesya to switch back, or remove the key from the voice list.
 Chytanka offers 70 voices of Gemini 3.8 Flash-Lite TTS, sorted by the use cases of Google AI Studio: Tutor, Commercial
 Voiceover, Instructional, Podcast, Storyteller, Digital Assistant, Call Center, Concierge, Tech Support and Professional.
 They are under **Gemini (AI)** in the voice lists and in the same categories under **Settings… → Voices**.
-Create an API key in Google AI Studio and save it under **Settings… → Voices → Set or Remove Gemini API Key…**. It is stored in the Mac's Keychain, apart from the
+Create an API key in Google AI Studio and save it under **Settings… → Voices → Voice → Set or Remove Gemini API Key…**. It is stored in the Mac's Keychain, apart from the
 OpenAI key. Google does not list Ukrainian among the languages of this model, although it reads Ukrainian text, so
 listen to a sample first.
 
@@ -209,6 +212,14 @@ existing files beside the original before saving, preserves other hooks and
 status line settings, and refuses ambiguous reader commands. Keep the hidden
 `.chytanka-*.bak` files private because they contain your previous settings.
 
+## Reading log
+
+Each reading adds one line to `~/Library/Logs/Chytanka/reading.log`: the date and time, the source, the voice and the
+number of characters. The text itself is never written there. An agent summary also gets the command that opens its
+session again, such as `claude --resume …`, `codex resume …` or `pi --session …`, with the folder of the session.
+The file stays on your Mac, and only your account can read it. **Settings… → Log** shows the latest readings, copies the
+command of a session and clears the log.
+
 ## Install
 
 If you installed Chytanka outside Homebrew, quit it and move the previous app out of /Applications first.
@@ -285,7 +296,7 @@ tccutil reset Accessibility com.ihororlovskyi.chytanka
 When reading does nothing, the app shows an alert that opens the Accessibility
 settings.
 
-Logs: `log stream --predicate 'subsystem == "com.ihororlovskyi.chytanka"'`.
+Technical log, without the text: `log stream --predicate 'subsystem == "com.ihororlovskyi.chytanka"'`.
 
 ## Credits
 

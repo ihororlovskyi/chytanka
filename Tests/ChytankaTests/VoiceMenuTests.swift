@@ -3,6 +3,17 @@ import ChytankaCore
 import XCTest
 @testable import chytanka
 
+extension NSMenu {
+  /// The rows without a submenu, at any depth.
+  var leaves: [NSMenuItem] { items.flatMap { $0.submenu?.leaves ?? [$0] } }
+
+  @MainActor
+  func choose(_ title: String) throws {
+    let item = try XCTUnwrap(leaves.first { $0.title == title }), menu = try XCTUnwrap(item.menu)
+    menu.performActionForItem(at: menu.index(of: item))
+  }
+}
+
 final class VoiceMenuTests: XCTestCase {
   @MainActor
   func testAllRealtimeVoicesInSharedAndAgentPopups() async throws {
@@ -16,8 +27,8 @@ final class VoiceMenuTests: XCTestCase {
     let popups = [window.voice] + SummaryAgent.allCases.compactMap { window.agents[$0]?.voice }
     XCTAssertEqual(popups.count, 4)
     for (index, popup) in popups.enumerated() {
-      let choices = popup.itemArray.filter { $0.title.hasPrefix("OpenAI · ") }
-      XCTAssertEqual(choices.map(\.title), ["Marin", "Cedar", "Coral", "Sage", "Ash"].map { "OpenAI · \($0) (AI)" })
+      let choices = try XCTUnwrap(popup.item(withTitle: "OpenAI (AI)")?.submenu).items
+      XCTAssertEqual(choices.map(\.title), ["Marin", "Cedar", "Coral", "Sage", "Ash"])
       XCTAssertTrue(choices.allSatisfy { $0.target === delegate && $0.action != nil })
       XCTAssertEqual(popup.item(withTitle: "Use Default Voice") != nil, index != 0)
       XCTAssertEqual(popup.item(withTitle: "Set or Remove OpenAI API Key…") != nil, index == 0)
@@ -39,14 +50,15 @@ final class VoiceMenuTests: XCTestCase {
     XCTAssertEqual(submenus.flatMap(\.items).filter { $0.state == .on }.map(\.title), ["Koda"])
     // With another voice it is only in its submenu again.
     let local = try XCTUnwrap(Speaker.ukrainianVoices().first)
-    claude.menu?.performActionForItem(at: claude.indexOfItem(withTitle: Speaker.title(of: local)))
+    try XCTUnwrap(claude.menu).choose(Speaker.title(of: local))
+    XCTAssertEqual(claude.titleOfSelectedItem, Speaker.title(of: local))
     XCTAssertEqual(claude.itemTitles.filter { $0.hasPrefix("Gemini") }, ["Gemini (AI)"])
     // A voice that is no longer installed is named as missing and not replaced.
     VoicePreference(in: defaults).select("missing.voice", for: .pi) { _ in false }
     delegate.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
     XCTAssertEqual(popups[3].titleOfSelectedItem, "Selected voice unavailable")
     XCTAssertEqual(popups[2].titleOfSelectedItem, "Use Default Voice")
-    XCTAssertFalse(popups.contains { $0.itemTitles.contains { $0.contains("Speaker_") || $0.contains("Holos") } })
+    XCTAssertFalse(popups.contains { $0.menu?.leaves.contains { $0.title.contains("Speaker_") } == true || $0.itemTitles.contains { $0.contains("Holos") } })
   }
 
   @MainActor
@@ -64,17 +76,31 @@ final class VoiceMenuTests: XCTestCase {
     let own = VoicePreference(in: defaults)
     own.select(OpenAIVoice.sage.identifier, for: .codex) { _ in true }
     own.select(OpenAIVoice.ash.identifier, for: nil) { _ in true }
-    XCTAssertEqual(open().filter { $0.state == .on }.map(\.title), ["OpenAI · Ash (AI)"])
-    // The same voices as in Settings, without the key setup and the agent choices.
+    func checked() -> [String] { menu.leaves.filter { $0.state == .on }.map(\.title) }
+    // The check marks lead to the chosen voice.
+    XCTAssertEqual(open().filter { $0.state == .on }.map(\.title), ["OpenAI (AI)"])
+    XCTAssertEqual(checked(), ["Ash"])
+    XCTAssertTrue(menu.items.allSatisfy { $0.submenu != nil }, "only providers at the first level")
+    XCTAssertEqual(menu.items.first?.title, "Apple (TTS)")
+    XCTAssertEqual(menu.items.first?.submenu?.items.map(\.title), Speaker.ukrainianVoices().map(Speaker.title))
+    // The same providers as in Settings, without the chosen voice, the key setup and the agent choices.
     let shared = delegate.settingsWindow.voice.itemTitles
-    XCTAssertEqual(menu.items.map(\.title), Array(shared.dropLast(3)))
+    XCTAssertEqual(shared.first, "OpenAI · Ash (AI)")
+    XCTAssertEqual(menu.items.map(\.title), Array(shared.dropFirst(2).dropLast(3)))
     XCTAssertEqual(shared.last, "Set or Remove Gemini API Key…")
     // A local voice needs no confirmation.
     let local = try XCTUnwrap(Speaker.ukrainianVoices().first)
-    menu.performActionForItem(at: menu.indexOfItem(withTitle: Speaker.title(of: local)))
+    try menu.choose(Speaker.title(of: local))
     XCTAssertEqual(VoicePreference(in: defaults).identifier, local.identifier)
-    XCTAssertEqual(open().filter { $0.state == .on }.map(\.title), [Speaker.title(of: local)])
+    XCTAssertEqual(open().filter { $0.state == .on }.map(\.title), ["Apple (TTS)"])
+    XCTAssertEqual(checked(), [Speaker.title(of: local)])
     XCTAssertEqual(delegate.settingsWindow.voice.titleOfSelectedItem, Speaker.title(of: local))
+    // A voice in a category checks the category and the provider.
+    own.select(GeminiVoice.koda.identifier, for: nil) { _ in true }
+    let gemini = try XCTUnwrap(open().first { $0.state == .on })
+    XCTAssertEqual(gemini.title, "Gemini (AI)")
+    XCTAssertEqual(gemini.submenu?.items.filter { $0.state == .on }.count, 1)
+    XCTAssertEqual(checked(), ["Koda"])
     XCTAssertEqual(VoicePreference(in: defaults).overrideIdentifier(for: .codex), OpenAIVoice.sage.identifier)
   }
 }

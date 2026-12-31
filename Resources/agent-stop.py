@@ -163,6 +163,23 @@ def session_key(session, mode):
   return bytes([source(mode)]) + hashlib.sha256(session.encode()).digest()[:8]
 
 
+def identity(event, mode):
+  # Lets the reading log of the app name the command that opens this session again.
+  session = event["session_id"]
+  # Claude Code finds a session only from the project it began in, and the session can change its folder.
+  folder = os.environ.get("CLAUDE_PROJECT_DIR") if source(mode) == 1 else None
+  folder = folder or event.get("cwd")
+  if not isinstance(folder, str):
+    try:
+      folder = os.getcwd()
+    except OSError:
+      folder = ""
+  key = session_key(session, mode)
+  data = bytes([key[0] | 0x80]) + key[1:] + session.encode()
+  full = data + b"\0" + os.fsencode(folder)
+  return full if len(full) <= 2048 else data[:2048]
+
+
 def notify_ended(event, mode):
   # Only the hash of the session: its voice is free for another one.
   if not isinstance(event, dict) or event.get("hook_event_name") != "SessionEnd":
@@ -205,6 +222,7 @@ def deliver(event, mode):
   body = text.encode()[:2015].decode(errors="ignore").encode()
   with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
     client.setblocking(False)
+    send(client, identity(event, mode), str(endpoint()))
     send(client, key + body, str(endpoint()))
 
 

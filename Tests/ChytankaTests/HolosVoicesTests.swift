@@ -80,11 +80,12 @@ final class HolosVoicesTests: XCTestCase {
     delegate.holos = HolosWorker(paths: paths)
     let window = delegate.settingsWindow
     func checkVoices(_ popup: NSPopUpButton) throws {
-      let start = try XCTUnwrap(popup.itemArray.firstIndex { $0.title.hasPrefix("Holosy") })
-      XCTAssertEqual(Array(popup.itemTitles[(start + 1)...(start + 2)]), ["Мій v1", "Мій v2"])
-      XCTAssertTrue(popup.itemTitles[start + 4].hasPrefix("HolosTTS"))
-      XCTAssertEqual(Array(popup.itemTitles[(start + 5)...(start + 6)]), ["Speaker_2", "Speaker_10"])
-      XCTAssertNil(popup.item(withTitle: "Twice"))
+      func voices(_ group: String) -> [String]? {
+        popup.itemArray.first { $0.title.hasPrefix(group) }?.submenu?.items.map(\.title)
+      }
+      XCTAssertEqual(voices("Holosy"), ["Мій v1", "Мій v2"])
+      XCTAssertEqual(voices("HolosTTS"), ["Speaker_2", "Speaker_10"])
+      XCTAssertEqual(popup.menu?.leaves.contains { $0.title == "Twice" }, false)
     }
     try checkVoices(window.voice)
     XCTAssertNil(HolosVoice(identifier: window.voice.selectedItem?.title))
@@ -130,7 +131,7 @@ final class HolosVoicesTests: XCTestCase {
     let popup = delegate.settingsWindow.voice
     let voices = [paths.presetVoices[0], paths.presetVoices[1]] + paths.personalVoices.prefix(1)
     for voice in voices {
-      popup.menu?.performActionForItem(at: popup.indexOfItem(withTitle: voice.name))
+      try XCTUnwrap(popup.menu).choose(voice.name)
       XCTAssertEqual(popup.titleOfSelectedItem, voice.name)
       XCTAssertEqual(VoicePreference(in: defaults).identifier, voice.identifier)
       let started = sounds
@@ -159,11 +160,11 @@ final class HolosVoicesTests: XCTestCase {
     try await wait(20) { sounds == next + 1 }
     speaker.stop()
     // Each agent can have its own preset, whatever the shared voice is.
-    popup.menu?.performActionForItem(at: 0)
+    try XCTUnwrap(popup.menu).choose(Speaker.title(of: XCTUnwrap(Speaker.ukrainianVoices().first)))
     XCTAssertNil(HolosVoice(identifier: VoicePreference(in: defaults).identifier))
     for (agent, voice) in [(SummaryAgent.claude, voices[1]), (.codex, voices[0])] {
       let own = try XCTUnwrap(delegate.settingsWindow.agents[agent]?.voice)
-      own.menu?.performActionForItem(at: own.indexOfItem(withTitle: voice.name))
+      try XCTUnwrap(own.menu).choose(voice.name)
       XCTAssertEqual(own.titleOfSelectedItem, voice.name)
       XCTAssertNil(own.item(withTitle: "Selected voice unavailable"))
       XCTAssertEqual(VoicePreference(in: defaults).overrideIdentifier(for: agent), voice.identifier)

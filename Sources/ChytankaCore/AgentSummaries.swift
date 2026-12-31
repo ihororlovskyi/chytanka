@@ -55,10 +55,12 @@ public final class AgentSummaries {
   public func isReading(_ agent: SummaryAgent) -> Bool { appIsEnabled && isEnabled && self[agent] }
 
   /// `unread` reports a reply whose marked summary the hook could not use. `play` gets the agent,
-  /// the text and a hash of the session, never its real id.
+  /// the text and a hash of the session. `identified` gets the same hash with the real session just before,
+  /// for the reading log.
   /// `ended` gets the same hash when the agent closes the session, also while reading is off.
   public func listen(home: URL, unread: @escaping (SummaryAgent) -> Void = { _ in },
                      ended: @escaping (String) -> Void = { _ in },
+                     identified: @escaping (String, AgentSession) -> Void = { _, _ in },
                      play: @escaping (SummaryAgent, String, String) -> Void) throws {
     let directory = home.appendingPathComponent(".chytanka")
     let path = directory.appendingPathComponent("agent.sock").path
@@ -141,6 +143,14 @@ public final class AgentSummaries {
       }
       if count == 9, SummaryAgent(rawValue: bytes[0]) != nil {
         ended(Self.session(bytes))
+        return true
+      }
+      // The agent byte with its high bit set + the session hash + the session id, a zero byte and its folder.
+      if (10...2048).contains(count), SummaryAgent(rawValue: bytes[0] ^ 0x80) != nil {
+        let parts = String(decoding: bytes[9..<count], as: UTF8.self).split(separator: "\0", maxSplits: 1).map(String.init)
+        if let id = parts.first, let session = AgentSession(id: id, folder: parts.count > 1 ? parts[1] : nil) {
+          identified(Self.session(bytes), session)
+        }
         return true
       }
       guard let self, (34...2048).contains(count), let agent = SummaryAgent(rawValue: bytes[0]) else { return true }

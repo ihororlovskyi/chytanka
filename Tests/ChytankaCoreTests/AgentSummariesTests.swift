@@ -24,7 +24,7 @@ final class AgentSummariesTests: XCTestCase {
       process.standardInput = pipe
       let data = try JSONSerialization.data(withJSONObject: [
         "hook_event_name": event, "session_id": session, "last_assistant_message": message,
-        "transcript_path": "/never/read", "turn_id": turn ?? ""
+        "transcript_path": "/never/read", "turn_id": turn ?? "", "cwd": "/tmp/It's here"
       ])
       try process.run()
       pipe.fileHandleForWriting.write(data)
@@ -66,7 +66,8 @@ final class AgentSummariesTests: XCTestCase {
     var spoken: [String] = []
     var unread: [SummaryAgent] = []
     var sessions: [String] = [], ended: [String] = []
-    try summaries.listen(home: home, unread: { unread.append($0) }, ended: { ended.append($0) }, play: { _, text, session in
+    var identified: [String: AgentSession] = [:]
+    try summaries.listen(home: home, unread: { unread.append($0) }, ended: { ended.append($0) }, identified: { identified[$0] = $1 }, play: { _, text, session in
       sessions.append(session)
       spoken.append((voice.cloudVoice?.name.lowercased() ?? "local") + "/" + text)
     })
@@ -188,6 +189,10 @@ final class AgentSummariesTests: XCTestCase {
     XCTAssertEqual(spoken.count, count + 2)
     XCTAssertEqual(Set(sessions).count, 2)
     XCTAssertTrue(sessions.allSatisfy { $0.count == 16 })
+    // The real session arrives under the same hash, with the command that opens it again.
+    let another = try XCTUnwrap(identified[XCTUnwrap(sessions.last)])
+    XCTAssertEqual(another, AgentSession(id: "another", folder: "/tmp/It's here"))
+    XCTAssertEqual(another.resumeCommand(for: .codex), #"cd '/tmp/It'\''s here' && codex resume another"#)
     // The end of a session carries the same hash, also while reading is off, and plays nothing.
     summaries.isEnabled = false
     for mode in ["codex-end", "claude-parallel-end", "claude-summary-end", "pi-end"] {

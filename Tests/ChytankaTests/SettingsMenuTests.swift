@@ -148,8 +148,10 @@ final class SettingsMenuTests: XCTestCase {
     XCTAssertEqual(window.speed.numberOfTickMarks, 5)
     XCTAssertTrue(window.speed.allowsTickMarkValuesOnly)
     XCTAssertEqual(window.translation.state, .on)
-    for control in [window.enabled, window.voice, window.speed, window.translation, window.login] as [NSControl] {
-      XCTAssertTrue(control.window === window)
+    for (page, controls) in [(.general, [window.enabled, window.translation, window.login]), (.voices, [window.voice, window.speed])]
+      as [(SettingsWindow.Page, [NSControl])] {
+      window.show(page)
+      XCTAssertTrue(controls.allSatisfy { $0.window === window })
     }
     for (index, speed) in ReadingSpeed.allCases.enumerated() {
       window.speed.integerValue = index

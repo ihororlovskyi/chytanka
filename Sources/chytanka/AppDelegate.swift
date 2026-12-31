@@ -15,6 +15,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   var sampleVoice: String?
   /// Sessions that ended while their summaries still wait. Their voices are freed after that.
   private var endedSessions: Set<String> = []
+  /// The real sessions behind the hashes, for the commands in the reading log.
+  private var agentSessions: [String: AgentSession] = [:]
+  /// Set at launch, so that a test never writes to the log of the user.
+  var readingLog: ReadingLog?
+  /// Tests answer here instead of in a dialog.
+  var confirmClearLog: () -> Bool = AppDelegate.askToClearLog
   var confirmCloudPool: @MainActor (CloudProvider) -> Bool = { AppDelegate.askForCloudPool($0) }
   /// Set by Control-Escape, cleared once the first sound of that reading is logged.
   private var readRequestedAt: ContinuousClock.Instant?
@@ -127,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    readingLog = ReadingLog()
     ReadingSpeed.migrate(in: .standard, preferMarin: voicePreference.cloudVoice == .openAI(.marin))
     if let previous = voicePreference.migrateToSharedVoice() {
       applyVoice(VoiceChoice(agent: nil, identifier: previous.identifier), upgrading: true)
@@ -188,6 +195,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         self?.note("summary \(agent.argument) not read: its label must appear once and start the last paragraph")
       }, ended: { [weak self] session in
         self?.endSession(session)
+      }, identified: { [weak self] hash, session in
+        self?.identify(hash, session)
       }, play: { [weak self] agent, text, session in
         self?.readSummary(agent, text, session: session)
       })
@@ -339,6 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       connect(controls.manage, #selector(manageHook(_:)))
     }
     connectVoicesPane(window)
+    connectLogPane(window)
     refreshSettings(window)
     return window
   }()
@@ -373,6 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     window.sessionVoices.state = sessionVoices.isEnabled ? .on : .off
     window.sessionVoices.isEnabled = summaries.isEnabled
     refreshVoicesPane(window)
+    refreshLogPane(window)
     let random = usesRandomVoices
     for (agent, controls) in window.agents {
       controls.read.state = summaries[agent] ? .on : .off
@@ -566,6 +577,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     playNextSummary()
   }
 
+  func identify(_ hash: String, _ session: AgentSession) { agentSessions[hash] = session }
+
   func endSession(_ session: String) {
     endedSessions.insert(session)
     freeEndedSessions()
@@ -574,6 +587,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private func freeEndedSessions() {
     for session in endedSessions where !waitingSummaries.contains(where: { $0.session == session }) {
       sessionVoices.end(session)
+      agentSessions[session] = nil
       endedSessions.remove(session)
     }
   }
@@ -624,9 +638,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private func startSummary(_ agent: SummaryAgent, _ number: Int, _ text: String, session: String) {
     speaker.clearCompletion()
     let speed = ReadingSpeed.current(in: settingsDefaults)
+    let resume = agentSessions[session]?.resumeCommand(for: agent)
     // A cloud voice without its key stays with the session, and Lesya reads for it as after any cloud failure.
     let own = sessionVoices.isEnabled ? sessionVoices.voice(for: session, among: readyVoices, keeps: keepsVoice) : nil
     if let voice = HolosVoice(identifier: own ?? voicePreference.effectiveIdentifier(for: agent)) {
+      record(text, source: agent.name, voice: voice.identifier, resume: resume)
       readHolos(text, voice: voice) { _ in log.error("Agent summary playback failed") }
       return
     }
@@ -634,13 +650,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       ?? voicePreference.summaryVoice(for: agent, localVoices: { Speaker.ukrainianVoices().map(\.identifier) })
     switch voice {
     case .cloud(let cloud):
+      record(text, source: agent.name, voice: cloud.identifier, resume: resume)
       // Gemini limits requests per minute, and several agents can finish at once: one summary, one request.
       let sentences = cloud.provider == .gemini ? Self.whole(text) : SentenceSplitter.stream(text)
       speaker.read(sentences, voice: .cloud(cloud), speed: speed, summary: true,
-                   recover: { [weak self] error in self?.readLocally(agent, number, text, after: error) ?? false }) { _ in
+                   recover: { [weak self] error in self?.readLocally(agent, number, text, resume: resume, after: error) ?? false }) { _ in
         log.error("Agent summary playback failed")
       }
     case .local(let identifier):
+      record(text, source: agent.name, voice: identifier, resume: resume)
       speaker.speak(text, voiceIdentifier: identifier, speed: speed)
     case .unavailable:
       return
@@ -656,7 +674,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
   /// The cloud could not read this summary to the end: the local voice reads what was not heard
   /// yet, once. The saved voice choice stays as it is. Sentences heard to the end are not repeated.
-  private func readLocally(_ agent: SummaryAgent, _ number: Int, _ text: String, after error: Error) -> Bool {
+  private func readLocally(_ agent: SummaryAgent, _ number: Int, _ text: String, resume: String?, after error: Error) -> Bool {
     guard readingSummary == agent, readingNumber == number else { return false }
     let rest = SentenceSplitter.split(text).dropFirst(speaker.finishedSentences).joined(separator: " ")
     guard !rest.isEmpty else { return false }
@@ -676,9 +694,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       return false
     }
     localReason = reason
+    record(rest, source: "\(agent.name) (\(reason))", voice: nil, resume: resume)
     // Paused while the request was on its way: the local reading waits too.
     if pauseRequested { speaker.pause() }
     return true
+  }
+
+  /// The name of a voice where no group title stands above it. Without an identifier the first local voice reads.
+  private static func voiceTitle(_ identifier: String?) -> String {
+    if let cloud = CloudVoice(identifier: identifier) { return "\(cloud.provider.name) · \(cloud.name) (AI)" }
+    if let holos = HolosVoice(identifier: identifier) { return holos.name }
+    let voices = Speaker.ukrainianVoices()
+    return (voices.first { $0.identifier == identifier } ?? voices.first).map(Speaker.title)
+      ?? String(localized: "No Ukrainian voice installed")
+  }
+
+  private func record(_ text: String, source: String, voice: String?, resume: String? = nil) {
+    do { try readingLog?.append(source: source, voice: Self.voiceTitle(voice), characters: text.count, resume: resume) }
+    catch { log.error("reading log: \(error.localizedDescription, privacy: .public)") }
+    if settingsBuilt { refreshLogPane(settingsWindow) }
   }
 
   private static func line(_ agent: SummaryAgent, _ number: Int, _ outcome: String) -> String {
@@ -885,7 +919,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   private func readSelection() {
-    // Let the clipboard fallback finish restoring the clipboard even after Stop.
+    // Let the copying of the selection finish even after Stop.
     guard !selectionInFlight, summaries.appIsEnabled else { return }
     waitingSelection = nil
     confirmation.cancel()
@@ -923,6 +957,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     // Stays on this Mac, so an English selection is not sent for translation either.
     if let voice = HolosVoice(identifier: voicePreference.identifier) {
       readRoute = "local HolosTTS, \(text.count) characters"
+      record(text, source: "Selection", voice: voice.identifier)
       readHolos(text, voice: voice) { [weak self] error in
         self?.readRequestedAt = nil
         self?.showHolosError(error)
@@ -934,6 +969,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     readRoute = "\(translate ? "translated" : "original") \(cloudVoice?.name ?? "local"), \(text.count) characters"
     log.notice("reading: \(self.readRoute, privacy: .public)")
     guard translate || cloudVoice != nil else {
+      record(text, source: "Selection", voice: voicePreference.identifier)
       speaker.speak(text, voiceIdentifier: voicePreference.identifier, speed: speed)
       return
     }
@@ -950,6 +986,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       askForKey(of: provider, text, interactive: cloudVoice?.provider == provider)
       return
     }
+    record(text, source: translate ? "Selection, translated by OpenAI" : "Selection", voice: voicePreference.identifier)
     let sentences = translate ? OpenAIReader.translation(of: text) : SentenceSplitter.stream(text)
     let voice: Speaker.Voice = cloudVoice.map { .cloud($0) } ?? .local(identifier: voicePreference.identifier)
     speaker.read(sentences, voice: voice, speed: speed) { [weak self] error in
@@ -1065,7 +1102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
   private func rebuildVoices(_ popup: NSPopUpButton, for agent: SummaryAgent? = nil) {
     guard let menu = popup.menu else { return }
-    fillVoices(menu, for: agent)
+    fillVoices(menu, for: agent, showsChoice: true)
     if agent == nil {
       menu.addItem(.separator())
       for (provider, action) in [(CloudProvider.openAI, #selector(setOpenAIKey)), (.gemini, #selector(setGeminiKey))] {
@@ -1076,7 +1113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     popup.synchronizeTitleAndSelectedItem()
   }
 
-  private func fillVoices(_ menu: NSMenu, for agent: SummaryAgent? = nil) {
+  /// Voices are grouped by provider and then by category. A closed pop-up button can show only an item of its own
+  /// list, so `showsChoice` puts the chosen voice there too.
+  private func fillVoices(_ menu: NSMenu, for agent: SummaryAgent? = nil, showsChoice: Bool = false) {
     menu.removeAllItems()
     let voices = Speaker.ukrainianVoices()
     let selected: String?
@@ -1109,30 +1148,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       menu.addItem(.separator())
     }
     let active = local ?? (agent == nil && !isOther && !isGone ? voices.first : nil)
-    for voice in voices {
-      add(Speaker.title(of: voice), voice.identifier, checked: voice.identifier == active?.identifier)
+    let chosen = active?.identifier ?? (isOther ? selected : nil)
+    if showsChoice, let chosen {
+      add(Self.voiceTitle(chosen), chosen, checked: true)
+      menu.addItem(.separator())
+    }
+    func addGroup(_ title: String, _ voices: [(name: String, identifier: String)], to parent: NSMenu = menu) {
+      let item = parent.addItem(withTitle: title, action: nil, keyEquivalent: "")
+      let submenu = NSMenu()
+      for voice in voices { add(voice.name, voice.identifier, checked: voice.identifier == chosen, to: submenu) }
+      item.submenu = submenu
+      item.state = voices.contains { $0.identifier == chosen } ? .on : .off
     }
     if voices.isEmpty {
       menu.addItem(withTitle: String(localized: "No Ukrainian voice installed"), action: nil, keyEquivalent: "").isEnabled = false
+    } else {
+      addGroup("Apple (TTS)", voices.map { (Speaker.title(of: $0), $0.identifier) })
     }
     for (title, group) in [(String(localized: "Holosy (only on this Mac)"), personal), (String(localized: "HolosTTS (only on this Mac)"), presets)]
     where !group.isEmpty {
-      menu.addItem(.separator())
-      menu.addItem(.sectionHeader(title: title))
-      for voice in group { add(voice.name, voice.identifier, checked: selected == voice.identifier) }
+      addGroup(title, group.map { ($0.name, $0.identifier) })
     }
-    menu.addItem(.separator())
-    // Gemini has too many voices for one list, so only the chosen one is in it, and a pop-up button can show it.
-    for voice in CloudVoice.allCases where voice.category == nil || voice == cloud {
-      add("\(voice.provider.name) · \(voice.name) (AI)", voice.identifier, checked: cloud == voice)
-    }
-    let gemini = NSMenu()
+    addGroup("\(CloudProvider.openAI.name) (AI)", CloudProvider.openAI.voices.map { ($0.name, $0.identifier) })
+    let gemini = menu.addItem(withTitle: "\(CloudProvider.gemini.name) (AI)", action: nil, keyEquivalent: "")
+    let categories = NSMenu()
     for category in GeminiVoice.categories {
-      let submenu = NSMenu()
-      for voice in category.voices { add(voice.name, voice.identifier, checked: cloud == .gemini(voice), to: submenu) }
-      gemini.addItem(withTitle: category.name, action: nil, keyEquivalent: "").submenu = submenu
+      addGroup(category.name, category.voices.map { ($0.name, $0.identifier) }, to: categories)
     }
-    menu.addItem(withTitle: "\(CloudProvider.gemini.name) (AI)", action: nil, keyEquivalent: "").submenu = gemini
+    gemini.submenu = categories
+    gemini.state = cloud?.provider == .gemini ? .on : .off
   }
 
   @objc private func selectVoice(_ sender: NSMenuItem) {

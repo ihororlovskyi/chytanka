@@ -21,7 +21,7 @@ struct VoiceGroup: Equatable {
   var voices: [VoiceRow] = []
 }
 
-/// The Voices tab: every voice with its place in the random pool and a sample.
+/// The Voices tab: the default voice, then every voice with its place in the random pool and a sample.
 @MainActor
 final class VoicesPane: NSView {
   struct Controls {
@@ -44,9 +44,9 @@ final class VoicesPane: NSView {
   private var categoryLists: [String: NSStackView] = [:]
   private var counts: [String: NSTextField] = [:]
   private let scroll = NSScrollView()
-  private static let height: CGFloat = 480
+  private static let height: CGFloat = 400
 
-  init(width: CGFloat) {
+  init(width: CGFloat, header: NSView) {
     super.init(frame: .zero)
     hint.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     hint.textColor = .secondaryLabelColor
@@ -54,12 +54,15 @@ final class VoicesPane: NSView {
     scroll.hasVerticalScroller = true
     scroll.drawsBackground = false
     scroll.automaticallyAdjustsContentInsets = false
-    for view in [hint, scroll] {
+    for view in [header, hint, scroll] {
       view.translatesAutoresizingMaskIntoConstraints = false
       addSubview(view)
     }
     NSLayoutConstraint.activate([
-      hint.topAnchor.constraint(equalTo: topAnchor, constant: 18),
+      header.topAnchor.constraint(equalTo: topAnchor, constant: 18),
+      header.leadingAnchor.constraint(equalTo: hint.leadingAnchor),
+      header.trailingAnchor.constraint(equalTo: hint.trailingAnchor),
+      hint.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 16),
       hint.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
       hint.widthAnchor.constraint(equalToConstant: width),
       hint.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),

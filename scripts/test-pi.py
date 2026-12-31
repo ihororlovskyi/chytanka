@@ -67,6 +67,11 @@ def smoke(home, server, listener):
                     continue
                 if data == b"\x03":
                     listener.sendto(bytes([enabled]), peer)
+                elif len(data) == 9:
+                    pass  # The end of the session.
+                elif data[0] == 0x83:
+                    # The session for the reading log: its hash, id and folder.
+                    assert Path(data[9:].split(b"\0")[1].decode()).samefile(home), data
                 else:
                     messages.append((data[0], data[33:].decode()))
 

@@ -1080,7 +1080,8 @@ final class SummaryQueueTests: XCTestCase {
     var summary = 0
     var timeout = timeval(tv_sec: 2, tv_usec: 0)
     setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-    for _ in 0...sent {
+    // The identity of the session comes right before the summary.
+    for _ in 0...(sent + 1) {
       let count = recv(server, &bytes, bytes.count, 0)
       if count > 500 { summary += 1 }
     }

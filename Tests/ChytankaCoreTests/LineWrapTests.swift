@@ -15,15 +15,18 @@ final class LineWrapTests: XCTestCase {
     ])
   }
 
-  func testMarkOfASummaryIsNotRead() {
+  func testMarkOfASummaryIsReadAsTheName() {
     XCTAssertEqual(LineWrap.joined("""
       Відповідь про знак ♆ займає цілий рядок термінала, до самого краю, і
         ♆ Читанка. Додав знак замість мітки словами, і тепер рядок
         коротший.
       """), """
-      Відповідь про знак займає цілий рядок термінала, до самого краю, і
+      Відповідь про знак Читанка. займає цілий рядок термінала, до самого краю, і
       Читанка. Додав знак замість мітки словами, і тепер рядок коротший.
       """)
+    XCTAssertEqual(LineWrap.joined("♆ МоваСвіч. Готово."), "Читанка. МоваСвіч. Готово.")
+    XCTAssertEqual(LineWrap.joined("♆ Читанка вміє більше."), "Читанка. Читанка вміє більше.")
+    XCTAssertEqual(LineWrap.joined("Це ♆."), "Це Читанка. ")
   }
 
   func testSelectionFromTheMiddleOfALine() {
