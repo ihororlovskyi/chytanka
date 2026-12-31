@@ -10,6 +10,9 @@ the app is in `Sources/chytanka`, the logic without a user interface in `Sources
 1. To try a change, run `scripts/build-app.sh` and ask the user to quit the installed Chytanka before
    you open `build/Chytanka.app`: two running copies both answer Control-Escape. Both share one
    Accessibility grant, so do not reset it with `tccutil` unless the user asks.
+1. A release candidate passes `scripts/test-vm.py` before it is installed or released: `scripts/build-app.sh --rc N`
+   runs it in disposable VMs. Exit code 0 is the only pass; name the checks after `NOT TESTED` in the report. The
+   rules for the test certificate are in `scripts/vm/README.md`.
 1. `README.md` and `README.uk.md` say the same in two languages: change both.
 1. The version is in `package.json` and twice in `Resources/Info.plist`: change all three together.
 1. To test the app in a disposable macOS VM run `scripts/vm-test.sh run --candidate <.app or ZIP>` from
