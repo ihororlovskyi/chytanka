@@ -215,7 +215,7 @@ def check_hot_key_without_permission(vm, app):
   return "Control-Escape reaches the app, which explains the missing permission"
 
 
-def check_voice(vm, app, sound):
+def check_voice(vm, app, recording):
   value = app.settings_with("AXPopUpButton", "Voice").get("value")
   if value != "Lesya":
     raise Failed(f"voice {value} instead of Lesya")
@@ -227,11 +227,11 @@ def check_voice(vm, app, sound):
     vm.press(BUNDLE, "AXButton", "Lesya, Play Sample")
     vm.wait_element(BUNDLE, "AXButton", "Lesya, Stop Sample", 10)
     vm.wait_element(BUNDLE, "AXButton", "Lesya, Play Sample", 30)
-  if sound:
-    proof = heard(vm, "sample", play, [SAMPLE], [UNSPOKEN])
+  if recording:
+    proof = heard(vm, recording, play, [SAMPLE], [UNSPOKEN])
   else:
     play()
-    proof = "played to the end, the sound is compared in the VM with the permission"
+    proof = "played to the end, its sound is not compared here"
   return f"Lesya is the voice, its sample {proof}, cloud voices wait for a key"
 
 
@@ -374,7 +374,7 @@ def common_checks(report, vm, app, key, update_message, opened):
   def check(name, title, body, needs=()):
     report.check(f"{key}-{name}", f"{key}: {title}", body, (opened, *needs))
   check("hot-key", "Control-Escape without the permission", lambda: check_hot_key_without_permission(vm, app))
-  check("voice", "voice and its sample", lambda: check_voice(vm, app, key == "stable"))
+  check("voice", "voice and its sample", lambda: check_voice(vm, app, "sample" if key == "stable" else None))
   # The stable version starts at the normal speed. The candidate keeps the changed one, its sound is checked later.
   check("queue", "queue of agent summaries", lambda: check_queue(vm, app, key == "stable"))
   check("speed", "reading speed", lambda: check_speed(vm, app))
@@ -621,7 +621,7 @@ def selection_checks(args, output, report, work, info):
   app = Chytanka(vm)
   bodies = [
     ("trusted", "Accessibility in a clone of the prepared VM", lambda: check_trusted(vm, app, test_copy(work), info)),
-    ("voice", "voice and its sample by sound", lambda: check_voice(vm, app, True)),
+    ("voice", "voice and its sample by sound", lambda: check_voice(vm, app, "selection-sample")),
     ("text", "reading a selection in TextEdit", lambda: check_selection(vm, app)),
     ("copy", "the selection is copied and cleared", lambda: check_after_selection(vm, app)),
     ("browser", "reading a selection in Safari", lambda: check_browser_selection(vm, app)),
