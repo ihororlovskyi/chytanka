@@ -63,7 +63,10 @@ def machines(source="local"):
   result = tart("list", "--source", source, "--format", "json", timeout=60)
   if result.returncode:
     raise Refused("tart list: " + result.stderr.decode())
-  return {item["Name"]: item for item in json.loads(result.stdout)}
+  try:
+    return {item["Name"]: item for item in json.loads(result.stdout)}
+  except (ValueError, KeyError, TypeError) as error:
+    raise Refused(f"tart list gave no list of VMs: {error}")
 
 
 def disk_image(name):

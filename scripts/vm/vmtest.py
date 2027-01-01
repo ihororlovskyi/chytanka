@@ -386,8 +386,8 @@ def setup(args):
     if not downloaded and (result := tart("pull", image)).returncode:
       raise Refused("tart pull: " + result.stderr.decode()[-1000:])
     vm = VM(image, template, ROOT)
-    vm.clone()
     try:
+      vm.clone()
       vm.keep(template)
     except Failed as reason:
       raise Refused(str(reason))

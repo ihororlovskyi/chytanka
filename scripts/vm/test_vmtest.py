@@ -153,6 +153,11 @@ class CloneTest(unittest.TestCase):
     self.assertIn(("delete", vm.name), self.destroy(vm))
     self.assertFalse(vm.created)
 
+  def test_an_answer_of_tart_that_is_no_list_is_refused(self):
+    for answer in (b"", b"[", b"{}x", b'[{"State": "running"}]', b"[1]"):
+      with mock.patch.object(tartvm, "tart", return_value=mock.Mock(returncode=0, stdout=answer)), self.assertRaises(tartvm.Refused):
+        tartvm.machines()
+
   def test_two_objects_never_share_a_vm(self):
     self.assertNotEqual(*(tartvm.VM("base", "vmtest-x", "/tmp").name for _ in range(2)))
 
