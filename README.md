@@ -267,7 +267,8 @@ swift test
 node scripts/test-pi-events.mjs   # Node 24
 python3 scripts/test-pi.py       # Pi CLI, isolated local model
 ./scripts/build-app.sh   # prints the path to build/Chytanka.app
-./scripts/test-vm.py     # Tart: install, update and use the app in a clean macOS, see scripts/vm/README.md
+./scripts/vm-test.sh run         # Tart: install, update and remove the app in a clean macOS VM
+./scripts/vm-test.sh functional  # Tart: use the app there, see scripts/vm/README.md
 open build/Chytanka.app
 ```
 

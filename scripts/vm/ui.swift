@@ -44,7 +44,8 @@ func roots(_ app: AXUIElement) -> [AXUIElement] {
   for name in ["AXExtrasMenuBar", kAXMenuBarAttribute] {
     if let bar = attribute(app, name) { result.append(bar as! AXUIElement) }
   }
-  return result
+  // The Dock has neither windows nor a menu bar.
+  return result.isEmpty ? elements(app, kAXChildrenAttribute) : result
 }
 
 func describe(_ element: AXUIElement, depth: Int) -> [String: Any] {
@@ -55,7 +56,7 @@ func describe(_ element: AXUIElement, depth: Int) -> [String: Any] {
                       ("label", kAXDescriptionAttribute), ("subrole", kAXSubroleAttribute),
                       ("shown", kAXValueDescriptionAttribute),
                       ("id", kAXIdentifierAttribute), ("enabled", kAXEnabledAttribute)] {
-    let value = String(text(element, name).prefix(300))
+    let value = String(text(element, name).prefix(5000))
     if !value.isEmpty { line[key] = value }
   }
   return line
@@ -124,6 +125,27 @@ func key(_ code: CGKeyCode, _ modifiers: String) {
     event?.post(tap: .cghidEventTap)
     pause(0.05)
   }
+  guard !flags.isEmpty else { return }
+  // Without this the guest takes the modifiers for held, and text typed next is lost.
+  let release = CGEvent(source: CGEventSource(stateID: .hidSystemState))
+  release?.type = .flagsChanged
+  release?.flags = []
+  release?.post(tap: .cghidEventTap)
+  pause(0.05)
+}
+
+/// Types into whatever has the keyboard, one character per key press, whatever the keyboard layout is.
+func type(_ text: String) {
+  for character in text {
+    let units = Array(String(character).utf16)
+    for down in [true, false] {
+      let event = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: 0, keyDown: down)
+      event?.flags = []
+      event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+      event?.post(tap: .cghidEventTap)
+      pause(0.01)
+    }
+  }
 }
 
 func run(_ arguments: [String]) throws {
@@ -164,13 +186,15 @@ func run(_ arguments: [String]) throws {
   case "key":
     guard let code = CGKeyCode(argument(1)) else { throw Failure(text: "key needs a virtual key code") }
     key(code, argument(2))
+  case "type":
+    type(argument(1))
   case "selection":
     // The selected text of an element: shows whether the app under test cleared it.
     print(selection(try find(argument(1), argument(2), argument(3))))
   case "clipboard":
     print(NSPasteboard.general.string(forType: .string) ?? "")
   default:
-    throw Failure(text: "commands: windows, dump APP, press|increment APP ROLE NAME, click|right-click X Y | APP ROLE NAME, key CODE [MODIFIERS], selection APP ROLE NAME, clipboard")
+    throw Failure(text: "commands: windows, dump APP, press|increment APP ROLE NAME, click|right-click X Y | APP ROLE NAME, key CODE [MODIFIERS], type TEXT, selection APP ROLE NAME, clipboard")
   }
 }
 
