@@ -154,7 +154,8 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate, NSTextFieldDelegate {
   func controlTextDidChange(_ notification: Notification) { showKeys(error: nil) }
 
   func showKeys(error: Error?) {
-    for button in [cancelKeys, saveKeys] { button.isEnabled = !typedKeys.isEmpty }
+    saveKeys.isEnabled = !typedKeys.isEmpty
+    cancelKeys.isEnabled = keys.values.contains { !$0.field.stringValue.isEmpty }
     let text = error?.localizedDescription ?? String(localized: "Paste the API key of a project. Keys are stored in this Mac’s Keychain.")
     guard keysNote.stringValue != text else { return }
     keysNote.stringValue = text

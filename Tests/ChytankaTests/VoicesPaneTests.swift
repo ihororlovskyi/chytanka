@@ -280,6 +280,7 @@ final class VoicesPaneTests: XCTestCase {
     XCTAssertFalse(window.saveKeys.isEnabled || window.cancelKeys.isEnabled || window.removeKey.isEnabled)
     type("  ", openAI.field)
     XCTAssertFalse(window.saveKeys.isEnabled)
+    XCTAssertTrue(window.cancelKeys.isEnabled, "spaces can be dropped too")
     type("synthetic", openAI.field)
     window.cancelKeys.performClick(nil)
     XCTAssertEqual(openAI.field.stringValue, "")
