@@ -34,7 +34,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   let keyNotice = NSTextField(wrappingLabelWithString: "")
   let voiceUnavailable = NSTextField(labelWithString: String(localized: "Selected voice unavailable"))
   let summariesUnavailable = NSTextField(labelWithString: String(localized: "Summary playback unavailable"))
-  let connectionsLocked = NSTextField(labelWithString: String(localized: "To change a connection, turn on Agent Summaries in Agents."))
+  let connectionsLocked = NSTextField(wrappingLabelWithString: String(localized: "To change a connection, turn on Agent Summaries in Agents."))
 
   private lazy var generalScreen = makeGeneralScreen()
   private lazy var agentsScreen = makeAgentsScreen()
@@ -92,6 +92,8 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     summariesUnavailable.textColor = .secondaryLabelColor
     summariesUnavailable.isHidden = true
     connectionsLocked.textColor = .secondaryLabelColor
+    connectionsLocked.isSelectable = false
+    connectionsLocked.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     connectionsLocked.isHidden = true
     title = String(localized: "Chytanka Settings")
     let tabs = NSToolbar(identifier: "settings")

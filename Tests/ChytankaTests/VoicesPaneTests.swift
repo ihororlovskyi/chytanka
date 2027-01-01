@@ -252,7 +252,12 @@ final class VoicesPaneTests: XCTestCase {
     rig.delegate.summaries.isEnabled = false
     rig.delegate.refreshSettings(window)
     XCTAssertFalse(window.connectionsLocked.isHidden || manage.contains(where: \.isEnabled), "the tab says why")
-    XCTAssertGreaterThan(window.frame.height, height)
+    let line = window.frame.height
+    XCTAssertGreaterThan(line, height)
+    // The Ukrainian text needs two lines.
+    window.connectionsLocked.stringValue = "Щоб змінити підключення, увімкніть висновки агентів на вкладці «Агенти»."
+    window.show(.api)
+    XCTAssertGreaterThan(window.frame.height, line)
   }
 
   @MainActor
