@@ -41,13 +41,12 @@
 "OpenAI rejected the request. Check your API key, credits, and model access." = "OpenAI відхилив запит. Перевір ключ API, кредити й доступ до моделі.";
 "Could not reach OpenAI or finish reading. Try again or select a local voice." = "Не вдалося підключитися до OpenAI або завершити озвучення. Спробуй ще раз або вибери системний голос.";
 "OpenAI did not return complete audio." = "OpenAI не повернув повне аудіо.";
-"Add Key" = "Додати ключ";
-"Edit" = "Змінити";
 "Access allowed" = "Доступ дозволено";
 "Access needs allow" = "Доступ треба дозволити";
 "Use %@" = "Використати %@";
 "%@ API Key" = "Ключ %@ API";
-"Paste a project API key. It is stored in this Mac’s Keychain. Use Remove Key to disconnect." = "Встав ключ API проєкту. Він зберігатиметься у В’язці ключів цього Mac. Щоб від’єднати сервіс, видали ключ.";
+"Paste the API key of a project. Keys are stored in this Mac’s Keychain." = "Вставте ключ API проєкту. Ключі зберігаються у В’язці ключів цього Mac.";
+"Chytanka shows what it will change before it saves anything." = "Перед збереженням Читанка показує, що саме зміниться.";
 "Save" = "Зберегти";
 "Remove Key" = "Видалити ключ";
 "%@ reading unavailable" = "Озвучення через %@ недоступне";
