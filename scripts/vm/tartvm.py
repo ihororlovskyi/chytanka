@@ -64,7 +64,10 @@ def machines(source="local"):
   if result.returncode:
     raise Refused("tart list: " + result.stderr.decode())
   try:
-    return {item["Name"]: item for item in json.loads(result.stdout)}
+    found = json.loads(result.stdout)
+    if not isinstance(found, list):
+      raise TypeError("another kind of JSON")
+    return {item["Name"]: item for item in found}
   except (ValueError, KeyError, TypeError) as error:
     raise Refused(f"tart list gave no list of VMs: {error}")
 
