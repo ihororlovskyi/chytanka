@@ -8,6 +8,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import signal
 import subprocess
@@ -153,21 +154,27 @@ class VM:
     with one_at_a_time():
       if self.name in machines():
         raise Refused(f"A VM {self.name} already exists.")
-      # Set before: a clone that was interrupted has to go too. The lock says that nobody else makes this name now.
+      # Until it is whole the clone has a name that nobody can guess: what goes after a failure is no VM of somebody else.
+      name, self.name = self.name, f"{self.name}-{secrets.token_hex(8)}"
+      # Set before: a clone that was interrupted has to go too.
       self.created = True
       try:
-        result = tart("clone", self.template, self.name, timeout=600)
-        if result.returncode:
-          raise Refused("tart clone: " + result.stderr.decode())
+        for command, *names in (("clone", self.template, self.name), ("rename", self.name, name)):
+          result = tart(command, *names, timeout=600)
+          if result.returncode:
+            raise Refused(f"tart {command}: {result.stderr.decode()}")
       except BaseException:
         try:
           self.destroy()
+          if name in machines():
+            print(f"There is a VM {name} now. Nothing proves whose it is, so it stays", file=sys.stderr)
         except (Failed, Refused, subprocess.TimeoutExpired, OSError) as reason:
           print(f"The clone {self.name} may be left: {reason}", file=sys.stderr)
         finally:
-          # Never try again without the lock: a moment later the name could belong to somebody else.
           self.created = False
         raise
+      finally:
+        self.name = name
 
   def start(self):
     self.clone()

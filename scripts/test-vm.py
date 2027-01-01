@@ -631,27 +631,36 @@ def selection_checks(args, output, report, work, info):
     ("restart", "Accessibility and reading after a restart", lambda: check_trust_after_restart(vm, app)),
   ]
 
-  def check_all():
-    for name, title, body in bodies:
-      report.check("selection-" + name, "candidate: " + title, body, {"trusted": (), "copy": ["selection-text"]}.get(name, ["selection-trusted"]))
+  reason = original = None
+  if args.clean:
+    reason = "left out by --clean"
+  elif READY not in machines() or not signing.exists():
+    reason = (f"no {READY}: macOS asks for the password of an administrator to allow Accessibility. "
+              "Once: scripts/test-vm.py identity, then prepare")
 
-  if args.clean or READY not in machines() or not signing.exists():
-    def missing():
-      if args.clean:
-        raise Skipped("left out by --clean")
-      raise Skipped(f"no {READY}: macOS asks for the password of an administrator to allow Accessibility. "
-                    "Once: scripts/test-vm.py identity, then prepare")
-    bodies = [(name, title, missing) for name, title, _ in bodies]
-    return check_all()
-  check_host(READY)
-  original = fingerprint(READY)
+  def check(body):
+    if reason:
+      raise Skipped(reason)
+    return body()
+
   try:
-    vm.start()
-    report.vm, report.on_failure = vm, lambda: "\n".join(app.log())
-    check_all()
+    if not reason:
+      try:
+        check_host(READY)
+        original = fingerprint(READY)
+        vm.start()
+        report.vm, report.on_failure = vm, lambda: "\n".join(app.log())
+      except Refused as refused:
+        # The checks in the clean VM are done, and their results have to stay.
+        reason = f"no clone of {READY}: {refused}"
+    for name, title, body in bodies:
+      report.check("selection-" + name, "candidate: " + title, lambda: check(body),
+                   {"trusted": (), "copy": ["selection-text"]}.get(name, ["selection-trusted"]))
   finally:
     report.vm = None
     vm.destroy()
+  if original is None:
+    return
   report.facts["selection clone deleted"] = not vm.created
   report.facts[READY + " unchanged"] = fingerprint(READY) == original
   report.facts["test certificate sha1"] = signing.fingerprint()
