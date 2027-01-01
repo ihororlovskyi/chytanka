@@ -10,7 +10,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from unittest import mock
@@ -118,160 +117,93 @@ class CloneTest(unittest.TestCase):
       vm.destroy()
     return calls
 
-  def test_a_clone_that_did_not_work_is_cleaned_up_under_the_lock(self):
-    """Afterwards the name can belong to somebody else, so this object must not act on it any more."""
-    for error, left in ((KeyboardInterrupt, True), (subprocess.TimeoutExpired("tart", 600), True), (None, False)):
-      known, locked, deleted = {}, [], []
-
-      @contextlib.contextmanager
-      def lock():
-        locked.append(True)
-        yield
-        locked.clear()
-
-      def tart(command, *names, **_):
-        if command == "clone":
-          self.assertRegex(names[-1], "^vmtest-x-[0-9a-f]{16}$")
-          known.update({names[-1]: {}} if left else {})
-          if error:
-            raise error
-          return mock.Mock(returncode=1, stderr=b"no")
-        if command == "delete":
-          deleted.append(bool(locked))
-          known.clear()
-        return mock.Mock(returncode=0, stderr=b"")
-
-      vm = tartvm.VM("base", "vmtest-x", "/tmp")
-      with mock.patch.object(tartvm, "machines", side_effect=lambda: dict(known)), mock.patch.object(tartvm, "one_at_a_time", lock), \
-           mock.patch.object(tartvm, "tart", side_effect=tart):
-        with self.assertRaises((KeyboardInterrupt, subprocess.TimeoutExpired, tartvm.Refused)):
-          vm.start()
-      self.assertEqual(deleted, [True] if left else [])
-      self.assertEqual(self.destroy(vm), [])
-
-  def test_a_clone_that_cannot_be_deleted_is_not_tried_again_without_the_lock(self):
-    answers = {"clone": mock.Mock(returncode=1, stderr=b"no"), "stop": mock.Mock(returncode=0),
-               "delete": mock.Mock(returncode=1, stderr=b"busy")}
-    # The clone cannot be deleted, or Tart does not even list the VMs any more.
-    for listed in ({"vmtest-x-1": {}}, tartvm.Refused("tart list: no")):
-      vm = tartvm.VM("base", "vmtest-x", "/tmp")
-      with mock.patch.object(tartvm, "machines", side_effect=[{}, listed]), mock.patch.object(tartvm.secrets, "token_hex", return_value="1"), \
-           mock.patch.object(tartvm, "one_at_a_time", contextlib.nullcontext), \
-           mock.patch.object(tartvm, "tart", side_effect=lambda command, *_, **__: answers[command]), \
-           contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(tartvm.Refused):
-        vm.start()
-      self.assertIn("vmtest-x-1 may be left", errors.getvalue())
-      self.assertEqual(self.destroy(vm), [])
-
-  def test_a_vm_that_somebody_makes_with_the_name_meanwhile_stays(self):
-    """Somebody who knows nothing of the lock makes a VM between the look and the clone, or while the clone is made."""
-    for refused in ("clone", "rename"):
-      known = {}
-
-      def tart(command, *names, **_):
-        if command == "clone":
-          known.update({"vmtest-x": {}, **({} if refused == "clone" else {names[-1]: {}})})
-        if command == "delete":
-          del known[names[0]]
-        return mock.Mock(returncode=int(command == refused), stderr=b"exists")
-
-      vm = tartvm.VM("base", "vmtest-x", "/tmp")
-      with mock.patch.object(tartvm, "machines", side_effect=lambda: dict(known)), \
-           mock.patch.object(tartvm, "one_at_a_time", contextlib.nullcontext), mock.patch.object(tartvm, "tart", side_effect=tart), \
-           contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(tartvm.Refused):
-        vm.start()
-      self.assertEqual(known, {"vmtest-x": {}})
-      self.assertIn("There is a VM vmtest-x now", errors.getvalue())
-      self.assertEqual(self.destroy(vm), [])
-
-  def setup(self, code=0):
-    """Runs setup on a Mac without the image. Returns the commands of Tart and whether the lock was held."""
-    calls, locked, known = [], [], {}
-
-    @contextlib.contextmanager
-    def lock():
-      locked.append(True)
-      yield
-      locked.clear()
+  def broken(self, error=None, left=True, stuck=False):
+    """Starts a VM whose clone does not work. Returns the object, what Tart still has and what was printed."""
+    known = {"vmtest-x": {}}
 
     def tart(command, *names, **_):
-      calls.append((command, bool(locked)))
+      if command == "clone":
+        self.assertRegex(names[-1], "^vmtest-x-[0-9a-f]{16}$")
+        known.update({names[-1]: {}} if left else {})
+        if error:
+          raise error
+        return mock.Mock(returncode=1, stderr=b"no")
+      if command == "delete" and not stuck:
+        del known[names[0]]
+      return mock.Mock(returncode=int(stuck), stderr=b"busy")
+
+    vm = tartvm.VM("base", "vmtest-x", "/tmp")
+    with mock.patch.object(tartvm, "machines", side_effect=lambda: dict(known)), mock.patch.object(tartvm, "tart", side_effect=tart), \
+         contextlib.redirect_stderr(io.StringIO()) as errors, \
+         self.assertRaises((KeyboardInterrupt, subprocess.TimeoutExpired, tartvm.Refused)):
+      vm.start()
+    return vm, known, errors.getvalue()
+
+  def test_a_clone_that_did_not_work_goes_again(self):
+    """A VM of somebody else with the name this one was asked for stays."""
+    for error, left in ((KeyboardInterrupt, True), (subprocess.TimeoutExpired("tart", 600), True), (None, False)):
+      vm, known, _ = self.broken(error, left)
+      self.assertEqual((known, vm.created), ({"vmtest-x": {}}, False))
+
+  def test_a_clone_that_cannot_be_deleted_is_named_and_tried_again(self):
+    vm, known, errors = self.broken(KeyboardInterrupt, stuck=True)
+    self.assertIn(f"{vm.name} may be left", errors)
+    # So no report says that it is gone.
+    self.assertTrue(vm.created)
+    self.assertIn(("delete", vm.name), self.destroy(vm))
+    self.assertFalse(vm.created)
+
+  def test_two_objects_never_share_a_vm(self):
+    self.assertNotEqual(*(tartvm.VM("base", "vmtest-x", "/tmp").name for _ in range(2)))
+
+  def setup(self, clone=0, rename=0):
+    """Runs setup on a Mac without the image. Returns the commands of Tart, what Tart has and whether setup gave up."""
+    calls, known, gave_up = [], {}, False
+
+    def tart(command, *names, **_):
+      calls.append(command)
       if command == "clone":
         known[names[-1]] = {}
-        return mock.Mock(returncode=code, stderr=b"no")
+        return mock.Mock(returncode=clone, stderr=b"no")
       if command == "rename":
-        known[names[1]] = known.pop(names[0])
+        known[names[1]] = known.pop(names[0]) if not rename else {"of": "somebody else"}
+        return mock.Mock(returncode=rename, stderr=b"exists")
       if command == "delete":
-        known.clear()
+        del known[names[0]]
       return mock.Mock(returncode=0)
 
     machines = mock.Mock(side_effect=lambda *_: dict(known))
     with mock.patch.multiple(vmtest, machines=machines, tart=tart, doctor=mock.DEFAULT,
                              free_disk=mock.Mock(return_value=vmtest.DOWNLOAD_DISK)), \
-         mock.patch.multiple(tartvm, machines=machines, one_at_a_time=lock, tart=tart), contextlib.redirect_stdout(io.StringIO()):
+         mock.patch.multiple(tartvm, machines=machines, tart=tart), contextlib.redirect_stdout(io.StringIO()):
       try:
         vmtest.setup(mock.Mock(template="base", download=True))
       except tartvm.Refused:
-        calls.append("refused")
-    return calls, known
+        gave_up = True
+    return calls, known, gave_up
 
-  def test_setup_makes_its_vm_under_the_lock_and_downloads_without_it(self):
-    self.assertEqual(self.setup(), ([("pull", False), ("clone", True), ("rename", True)], {"base": {}}))
+  def test_setup_gives_the_name_to_a_whole_clone(self):
+    self.assertEqual(self.setup(), (["pull", "clone", "rename"], {"base": {}}, False))
 
   def test_setup_leaves_no_half_made_vm(self):
-    calls, known = self.setup(1)
-    self.assertEqual((calls[-2:], known), ([("delete", True), "refused"], {}))
+    self.assertEqual(self.setup(clone=1), (["pull", "clone", "stop", "delete"], {}, True))
+
+  def test_a_vm_that_somebody_makes_with_the_name_meanwhile_stays(self):
+    self.assertEqual(self.setup(rename=1), (["pull", "clone", "rename", "stop", "delete"], {"base": {"of": "somebody else"}}, True))
+
+  def test_a_vm_that_is_kept_is_not_deleted(self):
+    vm = tartvm.VM("base", "vmtest-x", "/tmp")
+    vm.created = True
+    with mock.patch.object(tartvm, "tart", return_value=mock.Mock(returncode=0)):
+      vm.keep("vmtest-x-ready")
+    self.assertEqual((vm.name, self.destroy(vm)), ("vmtest-x-ready", []))
 
   def test_a_stop_that_hangs_ends_the_process_and_deletes(self):
     vm = tartvm.VM("base", "vmtest-x", "/tmp")
     vm.created, vm.process = True, mock.Mock()
     vm.process.wait.side_effect = [subprocess.TimeoutExpired("tart", 30), 0]
-    self.assertIn(("delete", "vmtest-x"), self.destroy(vm, subprocess.TimeoutExpired("tart", 90)))
+    self.assertIn(("delete", vm.name), self.destroy(vm, subprocess.TimeoutExpired("tart", 90)))
     vm.process.kill.assert_called_once()
-
-  def test_two_tests_with_one_name(self):
-    """The second one sees the clone of the first one and leaves it alone."""
-    known, calls = {}, []
-
-    def tart(command, *names, **_):
-      calls.append((command, names[-1]))
-      if command == "clone":
-        time.sleep(0.2)
-        known[names[-1]] = {}
-      if command == "rename":
-        known[names[1]] = known.pop(names[0])
-      return mock.Mock(returncode=0, stderr=b"")
-
-    vms = [tartvm.VM("base", "vmtest-x", "/tmp") for _ in range(2)]
-    refused = []
-
-    def start(vm):
-      try:
-        vm.start()
-      except tartvm.Refused:
-        refused.append(vm)
-
-    with tempfile.TemporaryDirectory() as folder, mock.patch.object(tartvm, "LOCK", Path(folder) / "a/clone.lock"), \
-         mock.patch.object(tartvm, "tart", side_effect=tart), mock.patch.object(tartvm, "machines", side_effect=lambda: dict(known)), \
-         mock.patch.object(tartvm.VM, "launch"), mock.patch.object(tartvm.VM, "wait_for_desktop"), \
-         mock.patch.object(tartvm, "username", return_value="guest"), \
-         mock.patch.object(tartvm.VM, "run", return_value=mock.Mock(text="guest")):
-      threads = [threading.Thread(target=start, args=(vm,)) for vm in vms]
-      for thread in threads:
-        thread.start()
-      for thread in threads:
-        thread.join()
-      self.assertEqual(len(refused), 1)
-      refused[0].destroy()
-    self.assertEqual([command for command, _ in calls], ["clone", "rename"])
-    self.assertEqual(calls[1][1], "vmtest-x")
-    self.assertEqual({vm.name for vm in vms}, {"vmtest-x"})
-
-  def test_a_name_that_exists_is_not_touched(self):
-    vm = tartvm.VM("base", "vmtest-x", "/tmp")
-    with mock.patch.object(tartvm, "machines", return_value={"vmtest-x": {}}), self.assertRaises(tartvm.Refused):
-      vm.start()
-    self.assertEqual(self.destroy(vm), [])
 
 
 class CheckTest(unittest.TestCase):
@@ -327,18 +259,19 @@ class SelectionTest(unittest.TestCase):
   def test_a_busy_mac_leaves_the_results_of_the_clean_vm(self):
     """Two other VMs run already, or one takes the last place while the clone starts."""
     script, busy = test_script(), tartvm.Busy("two already run")
-    for host, start in ((busy, None), (None, tartvm.Refused("the VM stopped"))):
+    for listed, host, start in ((None, busy, None), (None, None, tartvm.Refused("the VM stopped")), (None, None, OSError("no tart")),
+                                (None, None, subprocess.TimeoutExpired("tart", 600)), (tartvm.Refused("tart list"), None, None)):
       vm, report = mock.Mock(created=False), tartvm.Report(Path("/tmp"), {})
       vm.start.side_effect = start
-      with mock.patch.multiple(script, check_host=mock.Mock(side_effect=host), machines=mock.Mock(return_value={script.READY: {}}),
+      with mock.patch.multiple(script, check_host=mock.Mock(side_effect=host), machines=mock.Mock(return_value={script.READY: {}}, side_effect=listed),
                                fingerprint=mock.Mock(return_value=1), VM=mock.Mock(return_value=vm)), \
            mock.patch.object(script.signing, "exists", return_value=True), mock.patch.object(script.signing, "fingerprint", return_value="x"), \
            mock.patch.object(report, "save"), contextlib.redirect_stdout(io.StringIO()):
         report.check("stable-install", "before", lambda: "fine")
         script.selection_checks(mock.Mock(clean=False), None, report, None, {})
       self.assertEqual([item["result"] for item in report.items], ["passed"] + ["skipped"] * 9)
-      self.assertIn(str(host or start), report.items[1]["detail"])
-      vm.destroy.assert_called_once()
+      self.assertIn(str(listed or host or start), report.items[1]["detail"])
+      vm.tidy.assert_called_once()
 
 
 class PreparedTest(unittest.TestCase):
@@ -346,7 +279,8 @@ class PreparedTest(unittest.TestCase):
 
   def prepare(self, listed):
     script = test_script()
-    vm = mock.Mock()
+    vm = mock.Mock(created=True)
+    vm.name = "chytanka-ready-1"
     vm.stopped.return_value = False
     vm.shut_down.side_effect = subprocess.TimeoutExpired("tart", 120)
     app = mock.Mock()
@@ -360,9 +294,11 @@ class PreparedTest(unittest.TestCase):
     return output.getvalue()
 
   def test_a_vm_that_may_still_run_is_named(self):
-    for listed in (OSError("no tart"), json.JSONDecodeError("bad", "", 0), {}, {"chytanka-ready": {"State": "running"}}):
-      self.assertIn("tart stop chytanka-ready", self.prepare(listed))
-    self.assertEqual(self.prepare({"chytanka-ready": {"State": "stopped"}}), "")
+    for listed in (OSError("no tart"), json.JSONDecodeError("bad", "", 0), {}, {"chytanka-ready-1": {"State": "running"}}):
+      self.assertIn("tart stop chytanka-ready-1", self.prepare(listed))
+    printed = self.prepare({"chytanka-ready-1": {"State": "stopped"}})
+    self.assertNotIn("tart stop", printed)
+    self.assertIn("tart rename chytanka-ready-1 chytanka-ready", printed)
 
 
 class AuthTest(unittest.TestCase):
@@ -526,8 +462,9 @@ class RunTest(unittest.TestCase):
 
   def run_with(self, fail=None, known=(), changed=False, profile="clean", left=None):
     vm, app = mock.Mock(), mock.Mock(hosts=())
-    vm.name = "vmtest-x"
+    vm.name, vm.created = "vmtest-x", bool(known)
     vm.run.return_value.text = "14.8"
+    vm.tidy.side_effect = lambda: tartvm.VM.tidy(vm)
     vm.destroy.side_effect = left
     if fail:
       app.authorize.side_effect = fail

@@ -632,11 +632,6 @@ def selection_checks(args, output, report, work, info):
   ]
 
   reason = original = None
-  if args.clean:
-    reason = "left out by --clean"
-  elif READY not in machines() or not signing.exists():
-    reason = (f"no {READY}: macOS asks for the password of an administrator to allow Accessibility. "
-              "Once: scripts/test-vm.py identity, then prepare")
 
   def check(body):
     if reason:
@@ -644,21 +639,27 @@ def selection_checks(args, output, report, work, info):
     return body()
 
   try:
-    if not reason:
-      try:
-        check_host(READY)
-        original = fingerprint(READY)
-        vm.start()
-        report.vm, report.on_failure = vm, lambda: "\n".join(app.log())
-      except Refused as refused:
-        # The checks in the clean VM are done, and their results have to stay.
-        reason = f"no clone of {READY}: {refused}"
+    try:
+      if args.clean:
+        raise Skipped("left out by --clean")
+      if READY not in machines() or not signing.exists():
+        raise Skipped(f"no {READY}: macOS asks for the password of an administrator to allow Accessibility. "
+                      "Once: scripts/test-vm.py identity, then prepare")
+      check_host(READY)
+      original = fingerprint(READY)
+      vm.start()
+      report.vm, report.on_failure = vm, lambda: "\n".join(app.log())
+    except Skipped as skipped:
+      reason = str(skipped)
+    except (Refused, Failed, subprocess.SubprocessError, OSError) as error:
+      # The checks in the clean VM are done, and their results have to stay.
+      reason = f"no clone of {READY}: {error}"
     for name, title, body in bodies:
       report.check("selection-" + name, "candidate: " + title, lambda: check(body),
                    {"trusted": (), "copy": ["selection-text"]}.get(name, ["selection-trusted"]))
   finally:
     report.vm = None
-    vm.destroy()
+    vm.tidy()
   if original is None:
     return
   report.facts["selection clone deleted"] = not vm.created
@@ -769,7 +770,7 @@ def run(args, output, work):
     report.check("installer", "install.sh: install, update, uninstall", lambda: check_installer(vm, app, args.previous), ["uninstall"])
   finally:
     report.vm = None
-    vm.destroy()
+    vm.tidy()
   selection_checks(args, output, report, work, info)
   facts["finished"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
   facts["template unchanged"] = fingerprint(args.template) == original
@@ -810,6 +811,7 @@ def prepare(args, output, work):
     vm.screenshot("allowed")
     app.quit()
     vm.shut_down()
+    vm.keep(READY)
     print(f"{READY} is ready.")
     return 0
   except Skipped as reason:
@@ -819,19 +821,21 @@ def prepare(args, output, work):
     # Once a person has allowed the app the VM is worth keeping, whatever fails after it. It must not keep a place, though.
     if not allowed:
       vm.destroy()
-    else:
+    elif vm.created:
       # Whatever goes wrong here, a VM that may still run is named.
       try:
         if not vm.stopped():
           vm.shut_down()
+        vm.keep(READY)
       except Exception:
         with contextlib.suppress(Exception):
-          tart("stop", READY, "--timeout", "20", timeout=90)
+          tart("stop", vm.name, "--timeout", "20", timeout=90)
         state = "unknown"
         with contextlib.suppress(Exception):
-          state = machines().get(READY, {}).get("State", "unknown")
+          state = machines().get(vm.name, {}).get("State", "unknown")
         if state != "stopped":
-          print(f"{READY} was not stopped, its state is {state}. Stop it: tart stop {READY}", file=sys.stderr)
+          print(f"{vm.name} was not stopped, its state is {state}. Stop it: tart stop {vm.name}", file=sys.stderr)
+        print(f"The person allowed the app in {vm.name}. Use it: tart rename {vm.name} {READY}", file=sys.stderr)
 
 
 def main():
