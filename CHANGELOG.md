@@ -7,18 +7,14 @@
 - **Voices** in **Settings** scrolls as a whole, together with **Reading Speed**, and shows two voices in a row.
 - A star before the play button marks the default voice and replaces the **Voice** list. It does not depend on the checkbox, which only adds a voice to the random selection.
 - **API** is a new tab of **Settings** with the keys of **OpenAI** and **Gemini** and the connections of the agents, which moved there from **Voices** and **Agents**. A key is pasted into its field right on the tab, and under the name of each provider it says whether macOS lets Chytanka read the key. **Access needs allow** opens the request of macOS.
-- Only the sessions you start yourself are read aloud. Reviewers and other sessions that an agent or a program starts stay silent. Reconnect Pi once for this.
 - Command-V works in the field of a key.
-- **Cross-review: Start and Results** is a new switch on the **Agents** tab for the spoken status of a review. It is off at first and no longer depends on the switch of **Codex CLI**.
 
 ### Українською
 
 - **Голоси** в **Налаштуваннях** прокручуються цілком, разом зі **Швидкістю читання**, і показують два голоси в рядку.
 - Зірочка перед кнопкою прослуховування позначає типовий голос і замінює список **Голос**. Вона не залежить від позначки, яка лише додає голос у випадковий вибір.
 - **API** - нова вкладка **Налаштувань** із ключами **OpenAI** та **Gemini** і підключеннями агентів, які переїхали туди з **Голосів** та **Агентів**. Ключ вставляють у поле просто на вкладці, а під назвою провайдера видно, чи дозволяє macOS Читанці його читати. **Доступ треба дозволити** відкриває запит macOS.
-- Вголос читаються лише сесії, які запустили ви. Рецензенти й інші сесії, які запускає агент чи програма, мовчать. Для цього один раз підключіть Pi заново.
 - У полі ключа працює Command-V.
-- **Крос-рев’ю: початок і результати** - новий перемикач на вкладці **Агенти** для голосового статусу рев’ю. Спершу він вимкнений і більше не залежить від перемикача **Codex CLI**.
 
 ## v0.0.13
 
@@ -33,6 +29,8 @@
 - The sign `♆` of the **Chytanka Symbols** font is one cell wide, so selecting the text beside it in a terminal no longer hides a part of it. Install the font from the app again to get it.
 - In a selection the sign `♆` is read as «Читанка».
 - When macOS speaks the whole text but never reports the end, Chytanka now ends the reading by itself. Before, the icon kept showing a reading until you pressed **Stop**.
+- Only the sessions you start yourself are read aloud. Reviewers and other sessions that an agent or a program starts stay silent. Reconnect Pi once for this.
+- **Cross-review: Start and Results** is a new switch on the **Agents** tab for the spoken status of a review. It is off at first and no longer depends on the switch of **Codex CLI**.
 
 ### Українською
 
@@ -45,6 +43,8 @@
 - Знак `♆` у шрифті **Chytanka Symbols** має ширину однієї клітинки, тому виділення тексту поруч у терміналі більше не ховає його частину. Щоб отримати зміну, установіть шрифт із програми ще раз.
 - У виділеному тексті знак `♆` читається як «Читанка».
 - Коли macOS вимовляє весь текст, але не повідомляє про кінець, Читанка тепер завершує читання сама. Раніше піктограма показувала читання, доки ви не натиснете **Зупинити**.
+- Вголос читаються лише сесії, які запустили ви. Рецензенти й інші сесії, які запускає агент чи програма, мовчать. Для цього один раз підключіть Pi заново.
+- **Крос-рев’ю: початок і результати** - новий перемикач на вкладці **Агенти** для голосового статусу рев’ю. Спершу він вимкнений і більше не залежить від перемикача **Codex CLI**.
 
 ## v0.0.12
 
