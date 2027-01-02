@@ -53,6 +53,8 @@ def may_ask_for_microphone(app):
 class SoundVM(VM):
   """A VM a person can hear. It stops when macOS lets it use the microphone, or does not say that it refuses."""
 
+  by_macos = True
+
   def launch(self, options):
     app = Path(tart_path()).resolve().parents[2]
     if app.suffix != ".app":
