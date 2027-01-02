@@ -341,6 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     connect(window.summaries, #selector(toggleAllSummaries))
     connect(window.allowKey, #selector(allowKeyAccess))
     connect(window.sessionVoices, #selector(toggleSessionVoices))
+    connect(window.reviews, #selector(toggleReviews))
     for controls in window.agents.values {
       connect(controls.read, #selector(toggleSummaries(_:)))
       connect(controls.manage, #selector(manageHook(_:)))
@@ -380,6 +381,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     window.show(summariesAvailable: summaryAvailable)
     window.sessionVoices.state = sessionVoices.isEnabled ? .on : .off
     window.sessionVoices.isEnabled = summaries.isEnabled
+    window.reviews.state = summaries[.review] ? .on : .off
+    window.reviews.isEnabled = summaryAvailable && summaries.isEnabled
     refreshVoicesPane(window)
     refreshLogPane(window)
     let random = usesRandomVoices
@@ -852,6 +855,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             voicePreference.effectiveIdentifier(for: agent) == voice.identifier else { return }
     }
     setSummaries(agent, enabled: enable)
+  }
+
+  @objc private func toggleReviews() {
+    setSummaries(.review, enabled: settingsWindow.reviews.state == .on)
+    refreshSettings(settingsWindow)
   }
 
   private static func piCloudNotice(_ provider: CloudProvider) -> String {

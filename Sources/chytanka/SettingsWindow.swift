@@ -21,6 +21,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   let translation = SettingsWindow.checkbox(String(localized: "Translate English Selections"))
   let summaries = NSSwitch()
   let sessionVoices = SettingsWindow.checkbox(String(localized: "Random Voice for Each Session"))
+  let reviews = SettingsWindow.checkbox(String(localized: "Cross-review: Start and Results"))
   let agents: [SummaryAgent: AgentControls]
   let keyNotice = NSTextField(wrappingLabelWithString: "")
   let allowKey = NSButton(title: String(localized: "Allow Access…"), target: nil, action: nil)
@@ -41,7 +42,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   private static let controlWidth: CGFloat = 215
 
   init() {
-    agents = Dictionary(uniqueKeysWithValues: SummaryAgent.allCases.map { agent in
+    agents = Dictionary(uniqueKeysWithValues: SummaryAgent.connected.map { agent in
       let read = NSButton(checkboxWithTitle: String(localized: "Read Summaries"), target: nil, action: nil)
       let voice = NSPopUpButton(frame: .zero, pullsDown: false)
       let manage = NSButton(title: String(localized: "Manage Connection…"), target: nil, action: nil)
@@ -193,8 +194,9 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     let shared = Self.section(nil, [
       Self.row(Self.label(String(localized: "Agent Summaries"), bold: true), summaries),
       Self.row(Self.label(String(localized: "Random Voice for Each Session")), sessionVoices),
+      Self.row(Self.label(String(localized: "Cross-review: Start and Results")), reviews),
     ])
-    let sections = SummaryAgent.allCases.compactMap { agent in
+    let sections = SummaryAgent.connected.compactMap { agent in
       agents[agent].map { controls in
         controls.voice.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
         return Self.section(nil, [Self.row(Self.label(agent.name, bold: true), controls.manage),

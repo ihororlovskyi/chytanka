@@ -90,7 +90,7 @@ final class HolosVoicesTests: XCTestCase {
     try checkVoices(window.voice)
     XCTAssertNil(HolosVoice(identifier: window.voice.selectedItem?.title))
     XCTAssertNil(VoicePreference(in: defaults).identifier)
-    for agent in SummaryAgent.allCases {
+    for agent in SummaryAgent.connected {
       let popup = try XCTUnwrap(window.agents[agent]?.voice)
       try checkVoices(popup)
       XCTAssertEqual(popup.titleOfSelectedItem, "Use Default Voice")

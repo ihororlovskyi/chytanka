@@ -5,11 +5,14 @@ import http.server
 import json
 import os
 from pathlib import Path
+import pty
+import select
 import shutil
 import socket
 import subprocess
 import tempfile
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 LABEL = "♆"
@@ -32,6 +35,28 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
+def in_terminal(command, home, env, answered):
+    """Runs the command in a terminal of its own and closes it a moment after the model has answered."""
+    master, terminal = pty.openpty()
+    process = subprocess.Popen(command, cwd=home, env=dict(env, TERM="xterm"), stdin=terminal, stdout=terminal,
+                               stderr=terminal, start_new_session=True)
+    os.close(terminal)
+    try:
+        deadline = time.monotonic() + 25
+        settled = None
+        while settled is None or time.monotonic() < settled:
+            assert time.monotonic() < deadline, "Pi did not ask the model"
+            # A full terminal would stop Pi.
+            if select.select([master], [], [], 0.1)[0]:
+                os.read(master, 65536)
+            if answered() and settled is None:
+                settled = time.monotonic() + 3
+    finally:
+        process.kill()
+        process.wait()
+        os.close(master)
+
+
 def smoke(home, server, listener):
     agent = home / ".pi/agent"
     extensions = agent / "extensions"
@@ -50,10 +75,12 @@ def smoke(home, server, listener):
     listener.bind(str(home / ".chytanka/agent.sock"))
     listener.settimeout(0.1)
     server.prompts = []
-    for enabled, reply, expected in [
-        (True, "Answer.\n\n" + LABEL + " Тест.", ["Тест."]),
-        (True, "Unmarked answer.", []),
-        (False, LABEL + " Вимкнено.", []),
+    # Only the session in a terminal is the user's own. A program runs "pi -p".
+    for printed, enabled, reply, expected in [
+        (False, True, "Answer.\n\n" + LABEL + " Тест.", ["Тест."]),
+        (False, True, "Unmarked answer.", []),
+        (False, False, LABEL + " Вимкнено.", []),
+        (True, True, LABEL + " Рецензент.", []),
     ]:
         server.reply = reply
         messages = []
@@ -78,15 +105,19 @@ def smoke(home, server, listener):
         thread = threading.Thread(target=receive)
         thread.start()
         try:
-            subprocess.run([shutil.which("pi"), "--no-session", "--no-tools", "--no-skills",
-                            "--no-context-files", "--model", "localtest/test", "-p", "Synthetic test."],
-                           cwd=home, env=env, timeout=25, check=True, stdout=subprocess.DEVNULL)
+            command = [shutil.which("pi"), "--no-session", "--no-tools", "--no-skills",
+                       "--no-context-files", "--model", "localtest/test"]
+            if printed:
+                subprocess.run([*command, "-p", "Synthetic test."], cwd=home, env=env, timeout=25, check=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+            else:
+                in_terminal([*command, "Synthetic test."], home, env, lambda: server.prompts)
         finally:
             done.set()
             thread.join()
-        assert server.prompts.pop() == enabled
+        assert server.prompts.pop() == (enabled and not printed)
         assert messages == [(3, text) for text in expected], messages
-        print("Pi enabled:", enabled, "summaries:", len(messages))
+        print("Pi enabled:", enabled, "print mode:", printed, "summaries:", len(messages))
 
 
 if __name__ == "__main__":
