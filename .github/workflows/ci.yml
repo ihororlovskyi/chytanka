@@ -14,5 +14,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      # The tests of the VM runner need no VM.
+      - run: python3 scripts/vm/test_vmtest.py
       - run: swift test
       - run: plutil -lint Resources/Info.plist Resources/uk.lproj/Localizable.strings

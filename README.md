@@ -37,7 +37,7 @@ downloaded, Lesya (Enhanced): the voice with the filled star is the default one.
 **Voices** in the menu changes the same default voice without opening Settings. Both are sorted by provider:
 Apple, the optional local voices, OpenAI and Gemini. Check marks in the menu lead to the chosen voice.
 Enable **Settings… → Launch at Login** to start Chytanka automatically.
-Under **Settings… → Voices → Reading Speed**, choose one pace for Lesya and all OpenAI voices.
+Under **Settings… → Voices → Reading Speed**, choose one pace, 75%, 100% or 125%, for Lesya and all OpenAI voices.
 It applies to the next selection. Chytanka adjusts playback speed locally
 for all OpenAI voices.
 
@@ -280,6 +280,8 @@ swift test
 node scripts/test-pi-events.mjs   # Node 24
 python3 scripts/test-pi.py       # Pi CLI, isolated local model
 ./scripts/build-app.sh   # prints the path to build/Chytanka.app
+./scripts/vm-test.sh run         # Tart: install, update and remove the app in a clean macOS VM
+./scripts/vm-test.sh functional  # Tart: use the app there, see scripts/vm/README.md
 open build/Chytanka.app
 ```
 

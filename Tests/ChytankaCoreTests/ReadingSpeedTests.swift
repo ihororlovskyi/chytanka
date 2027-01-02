@@ -4,7 +4,7 @@ import XCTest
 
 final class ReadingSpeedTests: XCTestCase {
   func testPresetsPreserveDefaultRateAndOfferSlowerAndFaster() {
-    XCTAssertEqual(ReadingSpeed.allCases.map(\.multiplier), [0.75, 0.85, 1, 1.15, 1.3])
+    XCTAssertEqual(ReadingSpeed.allCases.map(\.multiplier), [0.75, 1, 1.25])
   }
 
   func testOneSharedSpeedDefaultsToNormalAndPersists() throws {
@@ -25,8 +25,20 @@ final class ReadingSpeedTests: XCTestCase {
     ReadingSpeed.migrate(in: defaults, preferMarin: true)
     XCTAssertEqual(ReadingSpeed.current(in: defaults), .fast)
 
-    ReadingSpeed.slower.save(in: defaults)
+    ReadingSpeed.slow.save(in: defaults)
     ReadingSpeed.migrate(in: defaults, preferMarin: false)
-    XCTAssertEqual(ReadingSpeed.current(in: defaults), .slower)
+    XCTAssertEqual(ReadingSpeed.current(in: defaults), .slow)
+  }
+
+  func testSpeedsOfOlderVersionsBecomeTheNearestOneAndStaySaved() throws {
+    let name = "chytanka.speed.tests.\(UUID())"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    for (old, speed) in [(75, .slow), (85, .slow), (100, .normal), (115, .fast), (130, .fast), (7, .normal)] as [(Int, ReadingSpeed)] {
+      defaults.set(old, forKey: "chytanka.speed")
+      ReadingSpeed.migrate(in: defaults, preferMarin: false)
+      XCTAssertEqual(ReadingSpeed.current(in: defaults), speed, "\(old)")
+      XCTAssertEqual(defaults.integer(forKey: "chytanka.speed"), old)
+    }
   }
 }

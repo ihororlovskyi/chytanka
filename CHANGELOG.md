@@ -20,6 +20,7 @@
 
 - **Voices** in the menu and the voice lists in **Settings** are sorted by provider: **Apple (TTS)**, the local voices on your Mac, **OpenAI (AI)** and **Gemini (AI)** with its categories. Check marks lead to the chosen voice.
 - **Voice** and **Reading Speed** moved from the **General** tab of **Settings** to the top of **Voices**.
+- **Reading Speed** has three steps: 75%, 100% and 125%. A speed chosen earlier becomes the nearest one: 85% becomes 75%, 115% and 130% become 125%.
 - **Read Selection** also puts the selected text on the clipboard and clears the selection in apps that allow it.
 - Each reading adds a line to `~/Library/Logs/Chytanka/reading.log` on your Mac: the time, the source, the voice, the number of characters and, for an agent summary, the command that resumes its session. The text is never written.
 - **Log** is a new tab of **Settings** with the latest readings. It copies the command that resumes a session, shows the file in Finder and clears the log.
@@ -31,6 +32,7 @@
 
 - **Голоси** в меню та списки голосів у **Налаштуваннях** поділені за провайдерами: **Apple (TTS)**, локальні голоси на вашому Mac, **OpenAI (AI)** і **Gemini (AI)** з категоріями. Позначки ведуть до вибраного голосу.
 - **Голос** і **Швидкість читання** перенесено з вкладки **Загальні** в **Налаштуваннях** на початок вкладки **Голоси**.
+- **Швидкість читання** має три позначки: 75%, 100% і 125%. Вибрана раніше швидкість стає найближчою: 85% стає 75%, а 115% і 130% стають 125%.
 - **Прочитати виділене** також кладе виділений текст у буфер обміну й знімає виділення там, де програма це дозволяє.
 - Кожне читання додає рядок у `~/Library/Logs/Chytanka/reading.log` на вашому Mac: час, джерело, голос, кількість символів, а для висновку агента - команду, що продовжує його сесію. Сам текст не записується.
 - **Журнал** - нова вкладка **Налаштувань** з останніми читаннями. Вона копіює команду, що продовжує сесію, показує файл у Finder і очищає журнал.
