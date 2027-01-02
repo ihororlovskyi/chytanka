@@ -536,6 +536,9 @@ def check_kept(vm, before):
 
 
 def uninstall(vm, app):
+  # macOS writes a changed setting to its file a few seconds later, also after the app and the file are gone. The
+  # checks before this one change settings: in an experiment the file came back 4 times of 6, and never after 15 s.
+  time.sleep(15)
   output = vm.run(f"HOMEBREW_NO_AUTO_UPDATE=1 brew uninstall --zap --cask {CASK}", timeout=180).text
   if app.running() or vm.run(f"test -e {APP}", check=False).returncode == 0:
     raise Failed("the app is still there")
