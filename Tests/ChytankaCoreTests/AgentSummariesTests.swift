@@ -24,7 +24,7 @@ final class AgentSummariesTests: XCTestCase {
       process.standardInput = pipe
       let data = try JSONSerialization.data(withJSONObject: [
         "hook_event_name": event, "session_id": session, "last_assistant_message": message,
-        "transcript_path": "/never/read", "turn_id": turn ?? ""
+        "transcript_path": "/never/read", "turn_id": turn ?? "", "cwd": "/tmp/It's here"
       ])
       try process.run()
       pipe.fileHandleForWriting.write(data)
@@ -66,12 +66,14 @@ final class AgentSummariesTests: XCTestCase {
     var spoken: [String] = []
     var unread: [SummaryAgent] = []
     var sessions: [String] = [], ended: [String] = []
-    try summaries.listen(home: home, unread: { unread.append($0) }, ended: { ended.append($0) }, play: { _, text, session in
+    var identified: [AgentSession?] = []
+    try summaries.listen(home: home, unread: { unread.append($0) }, ended: { ended.append($0) }, play: { _, text, session, real in
       sessions.append(session)
+      identified.append(real)
       spoken.append((voice.cloudVoice?.name.lowercased() ?? "local") + "/" + text)
     })
     let other = AgentSummaries(defaults: defaults)
-    XCTAssertThrowsError(try other.listen(home: home) { _, _, _ in XCTFail() })
+    XCTAssertThrowsError(try other.listen(home: home) { _, _, _, _ in XCTFail() })
     XCTAssertFalse(summaries[.claude])
     XCTAssertFalse(summaries.isEnabled)
     summaries.isEnabled = true
@@ -188,6 +190,10 @@ final class AgentSummariesTests: XCTestCase {
     XCTAssertEqual(spoken.count, count + 2)
     XCTAssertEqual(Set(sessions).count, 2)
     XCTAssertTrue(sessions.allSatisfy { $0.count == 16 })
+    // The real session comes with the summary, with the command that opens it again.
+    let another = try XCTUnwrap(XCTUnwrap(identified.last))
+    XCTAssertEqual(another, AgentSession(id: "another", folder: "/tmp/It's here"))
+    XCTAssertEqual(another.resumeCommand(for: .codex), #"cd '/tmp/It'\''s here' && codex resume another"#)
     // The end of a session carries the same hash, also while reading is off, and plays nothing.
     summaries.isEnabled = false
     for mode in ["codex-end", "claude-parallel-end", "claude-summary-end", "pi-end"] {
@@ -198,6 +204,142 @@ final class AgentSummariesTests: XCTestCase {
     XCTAssertEqual(ended, Array(repeating: try XCTUnwrap(sessions.last), count: 4))
     XCTAssertEqual(spoken.count, count + 2)
     XCTAssertTrue(summaries[.codex] && !summaries[.claude])
+  }
+
+  /// A reviewer or another helper that an agent starts reads nothing aloud. The user's own session does.
+  @MainActor
+  func testOnlySessionsOfTheUserAreRead() async throws {
+    let id = UUID().uuidString
+    let home = URL(fileURLWithPath: "/tmp").appendingPathComponent(id)
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+    defer { defaults.removePersistentDomain(forName: id) }
+    let summaries = AgentSummaries(defaults: defaults)
+    summaries.isEnabled = true
+    for agent in SummaryAgent.allCases { summaries[agent] = true }
+    var read: [String] = []
+    var sources: [SummaryAgent] = [], known: [AgentSession?] = []
+    try summaries.listen(home: home) { agent, text, _, session in
+      read.append(text)
+      sources.append(agent)
+      known.append(session)
+    }
+    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/agent-stop.py")
+    /// The hook as an agent starts it. Returns its output.
+    func hook(_ mode: String, _ event: [String: String], _ environment: [String: String], parent: [String] = []) async throws -> String {
+      let process = Process(), input = Pipe(), output = Pipe()
+      let command = ["/usr/bin/python3", "-I", script.path, mode]
+      if parent.isEmpty {
+        process.executableURL = URL(fileURLWithPath: command[0])
+        process.arguments = Array(command.dropFirst())
+      } else {
+        // A stand-in for Codex that starts the hook: only the arguments count. It runs the file in BASH_ENV.
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = ["-c", "BASH_ENV=run exec -a codex /bin/bash -s -- \"$@\"", "-"] + parent
+        try "\(command.map { "'\($0)'" }.joined(separator: " ")); exit 0\n"
+          .write(to: home.appendingPathComponent("run"), atomically: true, encoding: .utf8)
+      }
+      process.currentDirectoryURL = home
+      process.environment = environment.merging(["HOME": home.path]) { $1 }
+      process.standardInput = input
+      process.standardOutput = output
+      try process.run()
+      input.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: event))
+      try input.fileHandleForWriting.close()
+      while process.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+      XCTAssertEqual(process.terminationStatus, 0)
+      try await Task.sleep(for: .milliseconds(50))
+      return String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    }
+
+    let cases: [(String, [String: String], [String], Bool)] = [
+      ("claude-parallel", ["CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"], [], true),
+      ("claude-parallel", ["CLAUDE_CODE_ENTRYPOINT": "claude-vscode"], [], true),
+      ("claude-parallel", ["CLAUDECODE": "1", "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"], [], false),
+      ("claude-summary", ["CLAUDE_CODE_ENTRYPOINT": "sdk-py"], [], false),
+      ("codex", [:], [], true),
+      ("codex", [:], ["resume"], true),
+      ("codex", [:], ["-m", "exec", "resume"], true),
+      ("codex", [:], ["exec"], false),
+      ("codex", [:], ["--profile", "default", "--search", "-c", "a=b", "exec"], false),
+      ("codex", [:], ["-c", "note = \"two words\"", "exec"], false),
+      ("codex", [:], ["-c", "note = \"to exec\"", "please exec this"], true),
+      ("codex", ["CLAUDECODE": "1"], [], false),
+      ("codex", ["CODEX_THREAD_ID": "outer"], [], false),
+    ]
+    for (number, (mode, environment, parent, isRead)) in cases.enumerated() {
+      let asked = try await hook(mode + "-prompt", ["hook_event_name": "UserPromptSubmit"], environment, parent: parent)
+      let answer = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(asked.utf8)) as? [String: [String: String]])
+      XCTAssertEqual(answer["hookSpecificOutput"]?["additionalContext"]?.hasSuffix("♆"), isRead, "prompt \(number)")
+      _ = try await hook(mode, ["hook_event_name": "Stop", "session_id": "s", "turn_id": "\(number)", "prompt_id": "\(number)",
+                                "cwd": home.path, "last_assistant_message": "♆ \(number)"], environment, parent: parent)
+      XCTAssertEqual(read, isRead ? ["\(number)"] : [], "reply \(number)")
+      read = []
+    }
+    // The statuses of a review script, as voice_status.py of the skill cross-review sends them: no folder, both ids of the turn.
+    // Their switch and the switches of the agents do not touch each other.
+    for (number, mode) in ["codex", "claude-summary", "pi"].enumerated() {
+      for reviews in [false, true] {
+        summaries[.review] = reviews
+        for agent in SummaryAgent.connected { summaries[agent] = !reviews }
+        (read, sources, known) = ([], [], [])
+        let turn = "review \(number) \(reviews)"
+        _ = try await hook(mode, ["hook_event_name": "Stop", "session_id": "cross-review:codex:/tmp/repo", "turn_id": turn, "prompt_id": turn,
+                                  "last_assistant_message": "♆ Статус"], [:])
+        XCTAssertEqual(read, reviews ? ["Статус"] : [], turn)
+        XCTAssertEqual(sources, reviews ? [.review] : [], turn)
+        XCTAssertEqual(known, reviews ? [nil] : [], turn)
+        (read, sources) = ([], [])
+        var session = ["hook_event_name": "Stop", "session_id": "user", "turn_id": turn, "last_assistant_message": "♆ Сесія"]
+        if mode != "pi" {
+          session["cwd"] = home.path
+          session["prompt_id"] = turn
+        }
+        _ = try await hook(mode, session, [:])
+        XCTAssertEqual(read, reviews ? [] : ["Сесія"], turn)
+      }
+    }
+  }
+
+  /// Two summaries of one session from different folders can mix their datagrams on the way.
+  @MainActor
+  func testMixedSummariesOfOneSessionKeepTheirFolders() async throws {
+    let id = UUID().uuidString
+    let home = URL(fileURLWithPath: "/tmp").appendingPathComponent(id)
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: id))
+    defer { defaults.removePersistentDomain(forName: id) }
+    let summaries = AgentSummaries(defaults: defaults)
+    summaries.isEnabled = true
+    summaries[.codex] = true
+    var read: [String: String?] = [:]
+    try summaries.listen(home: home) { _, text, _, session in read[text] = .some(session?.folder) }
+    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/agent-stop.py")
+    let mix = """
+    import importlib.util, socket, sys
+    spec = importlib.util.spec_from_file_location("hook", sys.argv[1])
+    hook = importlib.util.module_from_spec(spec); spec.loader.exec_module(hook)
+    sent, send = [], hook.send
+    hook.send = lambda client, data, target: sent.append(data)
+    for name in ("a", "b"):
+      hook.deliver({"hook_event_name": "Stop", "session_id": "s", "turn_id": name, "cwd": "/tmp/" + name,
+                    "last_assistant_message": "\u{2646} " + name}, "codex")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+      for index in (0, 2, 1, 3): send(client, sent[index], str(hook.endpoint()))
+    """
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    process.arguments = ["-I", "-B", "-c", mix, script.path]
+    process.environment = ["HOME": home.path]
+    try process.run()
+    while process.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(process.terminationStatus, 0)
+    try await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(read, ["a": "/tmp/a", "b": "/tmp/b"])
   }
 
   @MainActor

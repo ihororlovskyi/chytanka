@@ -11,7 +11,7 @@ enum OpenAIReader {
       switch self {
       case .keychain: return String(localized: "Could not save the OpenAI key in Keychain.")
       case .keyDenied: return String(localized: "Chytanka was not allowed to read the OpenAI key in Keychain. Choose Allow Access in Settings.")
-      case .noKey: return String(localized: "Add your OpenAI API key in Settings → Voice first.")
+      case .noKey: return String(localized: "Add your OpenAI API key in Settings → Voices first.")
       case .tooLong: return String(localized: "Select no more than 3,000 characters for OpenAI reading.")
       case .authorization: return String(localized: "OpenAI rejected the request. Check your API key, credits, and model access.")
       case .unavailable: return String(localized: "Could not reach OpenAI or finish reading. Try again or select a local voice.")

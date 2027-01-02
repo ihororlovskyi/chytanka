@@ -1,4 +1,5 @@
 """Claude Code, Codex CLI and Pi summary adapter. Never start an app, run a shell or open a transcript."""
+import ctypes
 import errno
 import hashlib
 import json
@@ -7,6 +8,7 @@ from pathlib import Path
 import re
 import socket
 import stat
+import subprocess
 import sys
 import time
 
@@ -42,7 +44,7 @@ def send(client, data, target):
 
 
 def source(mode):
-  return {"codex": 2, "pi": 3}.get(mode, 1)
+  return {"codex": 2, "pi": 3, "review": 4}.get(mode, 1)
 
 
 def enabled(mode):
@@ -71,12 +73,78 @@ def lesya_enabled():
     return False
 
 
+# Options of Codex before its command that take a value.
+CODEX_VALUES = {"-c", "--config", "--enable", "--disable", "--remote", "--remote-auth-token-env", "--env", "-i",
+                "--image", "-m", "--model", "--local-provider", "-p", "--profile", "-s", "--sandbox", "-C", "--cd",
+                "--add-dir", "-a", "--ask-for-approval"}
+
+
+def codex_command(arguments):
+  """The first argument that is neither an option nor its value: a command, or the prompt of the user."""
+  arguments = iter(arguments)
+  for argument in arguments:
+    if not argument.startswith("-"):
+      return argument
+    if argument in CODEX_VALUES:
+      next(arguments, None)
+  return None
+
+
+def process_arguments(pid):
+  # The output of ps does not show where an argument with spaces ends.
+  libc = ctypes.CDLL(None)
+  name, size = (ctypes.c_int * 3)(1, 49, pid), ctypes.c_size_t(0)  # CTL_KERN, KERN_PROCARGS2
+  if libc.sysctl(name, 3, None, ctypes.byref(size), None, 0):
+    return []
+  data = ctypes.create_string_buffer(size.value)
+  if libc.sysctl(name, 3, data, ctypes.byref(size), None, 0):
+    return []
+  # The number of arguments, the path of the program, zeros, then the arguments and the environment.
+  count = int.from_bytes(data.raw[:4], sys.byteorder)
+  rest = data.raw[4:size.value].partition(b"\0")[2].lstrip(b"\0")
+  return [os.fsdecode(argument) for argument in rest.split(b"\0")[:count]]
+
+
+def runs_codex_exec():
+  # The agent that starts "codex exec" may clear the environment, but not the command line.
+  pid = os.getppid()
+  try:
+    # Codex starts the hook itself or through a shell.
+    for _ in range(2):
+      arguments = process_arguments(pid)
+      if arguments and os.path.basename(arguments[0]) == "codex":
+        return codex_command(arguments[1:]) in ("exec", "e", "review")
+      pid = int(subprocess.run(["/bin/ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, timeout=1).stdout)
+  except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+    pass
+  return False
+
+
+def is_review(event, mode):
+  """True for a status that a review script sends in the name of an agent: the start, the result, what was accepted.
+  A hook of Claude Code and Codex always names the folder. The extension of Pi does not, but it never sends prompt_id."""
+  return "prompt_id" in event if mode == "pi" else not isinstance(event.get("cwd"), str)
+
+
+def by_user(mode):
+  """False for a session that an agent or a program started, such as a reviewer. Only the user's own are read."""
+  if source(mode) == 1:
+    # "claude -p" and the Agent SDK. Claude Code sets it for its hooks in every session.
+    return not os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk")
+  if source(mode) == 2:
+    # Commands that Claude Code or Codex run get these names, a terminal of the user has none.
+    return not any(name in os.environ for name in ("CLAUDECODE", "CODEX_THREAD_ID")) and not runs_codex_exec()
+  # The extension of Pi asks nothing in such a session.
+  return True
+
+
 def instructions(mode, mark=True):
   own = MARK if mark else CHYTANKA
   labels = []
-  if enabled(mode):
+  own_session = by_user(mode)
+  if own_session and enabled(mode):
     labels.append(own)
-  if mode == "claude-parallel" and lesya_enabled():
+  if own_session and mode == "claude-parallel" and lesya_enabled():
     labels.append(LESYA)
   text = ("Стан озвучування для цього запиту замінює попередні вказівки про голосові підсумки. "
           "Дай звичайну повну відповідь. ")
@@ -163,6 +231,23 @@ def session_key(session, mode):
   return bytes([source(mode)]) + hashlib.sha256(session.encode()).digest()[:8]
 
 
+def identity(event, mode, key):
+  # Lets the reading log of the app name the command that opens this session again. The key is
+  # that of the summary, so two summaries that arrive together keep their own folders.
+  session = event["session_id"]
+  # Claude Code finds a session only from the project it began in, and the session can change its folder.
+  folder = os.environ.get("CLAUDE_PROJECT_DIR") if source(mode) == 1 else None
+  folder = folder or event.get("cwd")
+  if not isinstance(folder, str):
+    try:
+      folder = os.getcwd()
+    except OSError:
+      folder = ""
+  data = bytes([key[0] | 0x80]) + key[1:] + session.encode()
+  full = data + b"\0" + os.fsencode(folder)
+  return full if len(full) <= 2048 else data[:2048]
+
+
 def notify_ended(event, mode):
   # Only the hash of the session: its voice is free for another one.
   if not isinstance(event, dict) or event.get("hook_event_name") != "SessionEnd":
@@ -190,7 +275,13 @@ def deliver(event, mode):
     # Claude Code has no turn id. Its prompt_id keeps equal replies to two prompts apart. A
     # version too old to send one still treats an equal reply within a minute as a repeat.
     turn = str(event.get("prompt_id") or "") + "\0" + reply
+  review = is_review(event, mode)
+  if not review and not by_user(mode):
+    return
   body = paragraph_text(reply, mode)
+  if review:
+    # A switch of its own in the app, so the sessions of that agent stay as they are.
+    mode = "review"
   text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", body)
   text = re.sub(r"https?://\S+|`[^`]*`", "", text)
   text = " ".join(text.translate(str.maketrans("", "", "*_#>|" + MARK)).split())[:600]
@@ -205,6 +296,8 @@ def deliver(event, mode):
   body = text.encode()[:2015].decode(errors="ignore").encode()
   with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
     client.setblocking(False)
+    if not review:
+      send(client, identity(event, mode, key), str(endpoint()))
     send(client, key + body, str(endpoint()))
 
 

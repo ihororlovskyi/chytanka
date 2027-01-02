@@ -150,3 +150,140 @@ extension PlaybackTests {
     }
   }
 }
+
+extension PlaybackTests {
+  /// Stands for the wait after the last word that was reported.
+  @MainActor
+  private final class Quiet {
+    private(set) var asked: [Duration] = []
+    private var passed = 0
+    func wait(_ limit: Duration) async throws {
+      asked.append(limit)
+      let number = asked.count
+      while passed < number { try await Task.sleep(for: .milliseconds(2)) }
+    }
+    func pass() { passed = asked.count }
+  }
+
+  @MainActor
+  private func wait(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+    let limit = ContinuousClock.now + .seconds(3)
+    while !condition() && ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(2)) }
+    XCTAssertTrue(condition(), file: file, line: line)
+  }
+
+  @MainActor
+  func testSpeechThatNeverReportsItsEndCompletes() async throws {
+    var pending: [(AVSpeechSynthesizer, AVSpeechUtterance)] = []
+    let quiet = Quiet()
+    let speaker = Speaker(enqueue: { pending.append(($0, $1)) }, speechIsSounding: { _ in true },
+                          quietLimit: { try await quiet.wait($0) })
+    speaker.speak("Раз два.", voiceIdentifier: nil, speed: .normal)
+    let (synthesizer, lost) = try XCTUnwrap(pending.last)
+    speaker.speechSynthesizer(synthesizer, didStart: lost)
+    try await wait { quiet.asked.count == 1 }
+    speaker.speechSynthesizer(synthesizer, willSpeakRangeOfSpeechString: NSRange(location: 4, length: 4), utterance: lost)
+    try await wait { quiet.asked.count == 2 }
+    XCTAssertTrue(speaker.isSpeaking)
+    quiet.pass()
+    try await wait { !speaker.isSpeaking }
+    XCTAssertTrue(speaker.completed)
+
+    // The report that comes too late does not touch the next reading.
+    speaker.speak("Три.", voiceIdentifier: nil, speed: .normal)
+    speaker.speechSynthesizer(synthesizer, didFinish: lost)
+    speaker.speechSynthesizer(synthesizer, didCancel: lost)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(speaker.isSpeaking)
+    speaker.stop()
+  }
+
+  @MainActor
+  func testWordsReportedOutOfOrderStillComplete() async throws {
+    var pending: (AVSpeechSynthesizer, AVSpeechUtterance)?
+    let quiet = Quiet()
+    let speaker = Speaker(enqueue: { pending = ($0, $1) }, quietLimit: { try await quiet.wait($0) })
+    speaker.speak("Раз два.", voiceIdentifier: nil, speed: .normal)
+    let next = try XCTUnwrap(pending)
+    speaker.speechSynthesizer(next.0, willSpeakRangeOfSpeechString: NSRange(location: 4, length: 4), utterance: next.1)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(quiet.asked.isEmpty)
+    speaker.speechSynthesizer(next.0, didStart: next.1)
+    try await wait { quiet.asked.count == 1 }
+    speaker.speechSynthesizer(next.0, willSpeakRangeOfSpeechString: NSRange(location: 0, length: 3), utterance: next.1)
+    try await wait { quiet.asked.count == 2 }
+    quiet.pass()
+    try await wait { !speaker.isSpeaking }
+    XCTAssertTrue(speaker.completed)
+  }
+
+  @MainActor
+  func testSpeechThatStopsInTheMiddleIsNotComplete() async throws {
+    var pending: (AVSpeechSynthesizer, AVSpeechUtterance)?
+    let quiet = Quiet()
+    let speaker = Speaker(enqueue: { pending = ($0, $1) }, quietLimit: { try await quiet.wait($0) })
+    speaker.speak("Раз два.", voiceIdentifier: nil, speed: .normal)
+    let next = try XCTUnwrap(pending)
+    speaker.speechSynthesizer(next.0, didStart: next.1)
+    try await wait { quiet.asked.count == 1 }
+    quiet.pass()
+    try await wait { !speaker.isSpeaking }
+    XCTAssertFalse(speaker.completed)
+  }
+
+  /// A word that is still sounding, a pause and a new word all keep the reading.
+  @MainActor
+  func testTheWaitNeverCutsLiveSpeech() async throws {
+    var pending: (AVSpeechSynthesizer, AVSpeechUtterance)?
+    let quiet = Quiet()
+    let speaker = Speaker(pauseSpeech: { _ in true }, resumeSpeech: { _ in true }, enqueue: { pending = ($0, $1) },
+                          quietLimit: { try await quiet.wait($0) })
+    let digits = String(repeating: "7", count: 60)
+    speaker.speak("Код " + digits, voiceIdentifier: nil, speed: .slow)
+    let next = try XCTUnwrap(pending)
+    speaker.speechSynthesizer(next.0, didStart: next.1)
+    try await wait { quiet.asked.count == 1 }
+    speaker.speechSynthesizer(next.0, willSpeakRangeOfSpeechString: NSRange(location: 4, length: 60), utterance: next.1)
+    try await wait { quiet.asked.count == 2 }
+    // Lesya needs 24 s for these digits at half speed.
+    XCTAssertGreaterThan(try XCTUnwrap(quiet.asked.last), .seconds(75))
+
+    speaker.pause()
+    quiet.pass()
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(speaker.isSpeaking && speaker.isPaused)
+    XCTAssertEqual(quiet.asked.count, 2)
+    speaker.resume()
+    try await wait { quiet.asked.count == 3 }
+    XCTAssertTrue(speaker.isSpeaking)
+    speaker.speechSynthesizer(next.0, didFinish: next.1)
+    try await wait { !speaker.isSpeaking }
+    XCTAssertTrue(speaker.completed)
+    quiet.pass()
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertTrue(speaker.completed)
+  }
+
+  @MainActor
+  func testTheNextSentenceStartsOnceAfterALostEnd() async throws {
+    var pending: [(AVSpeechSynthesizer, AVSpeechUtterance)] = []
+    let quiet = Quiet()
+    let speaker = Speaker(enqueue: { pending.append(($0, $1)) }, quietLimit: { try await quiet.wait($0) })
+    speaker.read(AsyncThrowingStream { $0.yield("Раз."); $0.yield("Два."); $0.finish() },
+                 voice: .local(identifier: nil), speed: .normal) { _ in XCTFail() }
+    try await wait { pending.count == 1 }
+    let first = pending[0]
+    speaker.speechSynthesizer(first.0, didStart: first.1)
+    speaker.speechSynthesizer(first.0, willSpeakRangeOfSpeechString: NSRange(location: 0, length: 4), utterance: first.1)
+    try await wait { quiet.asked.count == 2 }
+    quiet.pass()
+    try await wait { pending.count == 2 }
+    speaker.speechSynthesizer(first.0, didCancel: first.1)
+    try await Task.sleep(for: .milliseconds(50))
+    XCTAssertEqual(pending.map { $0.1.speechString }, ["Раз.", "Два."])
+    XCTAssertTrue(speaker.isSpeaking)
+    speaker.speechSynthesizer(pending[1].0, didFinish: pending[1].1)
+    try await wait { !speaker.isSpeaking }
+    XCTAssertTrue(speaker.completed)
+  }
+}

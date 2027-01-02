@@ -1,7 +1,7 @@
 import Foundation
 
 /// Joins the lines that a terminal wrapped, so that a sentence is not read in pieces. The mark of an
-/// agent summary is a picture, so it is left out, and the line it starts is always a line of its own.
+/// agent summary is read as the name of the app, and the line it starts is always a line of its own.
 public enum LineWrap {
   /// Below this the lines are too short to tell a wrapped line from a line of its own.
   private static let minimumWidth = 40
@@ -23,7 +23,8 @@ public enum LineWrap {
       }
       result += content
     }
-    return result.replacingOccurrences(of: "\(mark) ?", with: "", options: .regularExpression)
+    // A summary about Chytanka itself has the name right after the mark: it is said once.
+    return result.replacingOccurrences(of: "\(mark)(( ?Читанка)?\\.)? ?", with: "Читанка. ", options: .regularExpression)
   }
 
   private static func continues(_ previous: String, isFirst: Bool, with line: String, content: Substring, width: Int) -> Bool {

@@ -15,6 +15,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   var sampleVoice: String?
   /// Sessions that ended while their summaries still wait. Their voices are freed after that.
   private var endedSessions: Set<String> = []
+  /// Set at launch, so that a test never writes to the log of the user.
+  var readingLog: ReadingLog?
+  /// Tests answer here instead of in a dialog.
+  var confirmClearLog: () -> Bool = AppDelegate.askToClearLog
   var confirmCloudPool: @MainActor (CloudProvider) -> Bool = { AppDelegate.askForCloudPool($0) }
   /// Set by Control-Escape, cleared once the first sound of that reading is logged.
   private var readRequestedAt: ContinuousClock.Instant?
@@ -52,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   private var stopReason: String?
   /// Why the summary being read got the local voice instead of the cloud one.
   private var localReason: String?
+  /// A reading of generated speech, logged once at its end: only then is it known whether it sounded and in which voices.
+  private var unlogged: (text: String, source: String, voice: String, resume: String?, start: Date)?
   /// A selection that waits for the key of a cloud provider, outside the player, so summaries go on.
   private var waitingSelection: (text: String, id: Int, hasKey: Bool)? {
     // Stop, the icon and the Escape monitor follow every way in and out of the wait.
@@ -65,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   let keys: CloudKey, geminiKeys: CloudKey
   private let note: (String) -> Void
   /// Accepted summaries, in arrival order, waiting for the one player.
-  private var waitingSummaries: [(agent: SummaryAgent, number: Int, text: String, session: String)] = []
+  private var waitingSummaries: [(agent: SummaryAgent, number: Int, text: String, session: String, resume: String?)] = []
   /// Pause was chosen. It also holds the queue when the paused item ends by itself.
   private var pauseRequested = false
   private var nextSummaryScheduled = false
@@ -127,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    readingLog = ReadingLog()
     ReadingSpeed.migrate(in: .standard, preferMarin: voicePreference.cloudVoice == .openAI(.marin))
     if let previous = voicePreference.migrateToSharedVoice() {
       applyVoice(VoiceChoice(agent: nil, identifier: previous.identifier), upgrading: true)
@@ -188,8 +195,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         self?.note("summary \(agent.argument) not read: its label must appear once and start the last paragraph")
       }, ended: { [weak self] session in
         self?.endSession(session)
-      }, play: { [weak self] agent, text, session in
-        self?.readSummary(agent, text, session: session)
+      }, play: { [weak self] agent, text, hash, session in
+        self?.readSummary(agent, text, session: hash, resume: session?.resumeCommand(for: agent))
       })
       summaryAvailable = true
     } catch {
@@ -334,11 +341,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     connect(window.summaries, #selector(toggleAllSummaries))
     connect(window.allowKey, #selector(allowKeyAccess))
     connect(window.sessionVoices, #selector(toggleSessionVoices))
+    connect(window.reviews, #selector(toggleReviews))
     for controls in window.agents.values {
       connect(controls.read, #selector(toggleSummaries(_:)))
       connect(controls.manage, #selector(manageHook(_:)))
     }
     connectVoicesPane(window)
+    connectLogPane(window)
     refreshSettings(window)
     return window
   }()
@@ -372,7 +381,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     window.show(summariesAvailable: summaryAvailable)
     window.sessionVoices.state = sessionVoices.isEnabled ? .on : .off
     window.sessionVoices.isEnabled = summaries.isEnabled
+    window.reviews.state = summaries[.review] ? .on : .off
+    window.reviews.isEnabled = summaryAvailable && summaries.isEnabled
     refreshVoicesPane(window)
+    refreshLogPane(window)
     let random = usesRandomVoices
     for (agent, controls) in window.agents {
       controls.read.state = summaries[agent] ? .on : .off
@@ -503,8 +515,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     refreshReadingIcon()
   }
 
+  /// Quitting ends the reading, so that its line reaches the log.
+  func applicationWillTerminate(_ notification: Notification) { speaker.stop() }
+
   private func playbackChanged() {
-    if !speaker.isSpeaking { endSummary() }
+    if !speaker.isSpeaking {
+      logReading()
+      endSummary()
+    }
     if sampleVoice != nil, !feedback.isSpeaking {
       sampleVoice = nil
       refreshVoicesPane(settingsWindow)
@@ -557,12 +575,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   /// Every accepted summary is read once, in arrival order, one after another.
-  func readSummary(_ agent: SummaryAgent, _ text: String, session: String = "") {
+  func readSummary(_ agent: SummaryAgent, _ text: String, session: String = "", resume: String? = nil) {
     guard summaries.isReading(agent) else { return }
     summaryCount += 1
     // A session can be resumed under the same id.
     endedSessions.remove(session)
-    waitingSummaries.append((agent, summaryCount, text, session))
+    waitingSummaries.append((agent, summaryCount, text, session, resume))
     playNextSummary()
   }
 
@@ -606,7 +624,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     while gap == nil && !pauseRequested && !isPlayerBusy && !waitingSummaries.isEmpty {
       let next = waitingSummaries.removeFirst()
       note(Self.line(next.agent, next.number, "start"))
-      startSummary(next.agent, next.number, next.text, session: next.session)
+      startSummary(next.agent, next.number, next.text, session: next.session, resume: next.resume)
       freeEndedSessions()
       // Set after the start, which first stops the player and reports that.
       if speaker.isSpeaking {
@@ -621,13 +639,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   /// The voice and speed are the ones chosen when the item starts.
-  private func startSummary(_ agent: SummaryAgent, _ number: Int, _ text: String, session: String) {
+  private func startSummary(_ agent: SummaryAgent, _ number: Int, _ text: String, session: String, resume: String?) {
     speaker.clearCompletion()
     let speed = ReadingSpeed.current(in: settingsDefaults)
     // A cloud voice without its key stays with the session, and Lesya reads for it as after any cloud failure.
     let own = sessionVoices.isEnabled ? sessionVoices.voice(for: session, among: readyVoices, keeps: keepsVoice) : nil
     if let voice = HolosVoice(identifier: own ?? voicePreference.effectiveIdentifier(for: agent)) {
       readHolos(text, voice: voice) { _ in log.error("Agent summary playback failed") }
+      recordAtEnd(text, source: agent.name, voice: voice.identifier, resume: resume)
       return
     }
     let voice = own.map { id in CloudVoice(identifier: id).map { .cloud($0) } ?? .local(id) }
@@ -640,7 +659,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
                    recover: { [weak self] error in self?.readLocally(agent, number, text, after: error) ?? false }) { _ in
         log.error("Agent summary playback failed")
       }
+      recordAtEnd(text, source: agent.name, voice: cloud.identifier, resume: resume)
     case .local(let identifier):
+      record(text, source: agent.name, voice: identifier, resume: resume)
       speaker.speak(text, voiceIdentifier: identifier, speed: speed)
     case .unavailable:
       return
@@ -667,18 +688,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     case is Speaker.StartTimeout: reason = "cloud too slow"
     default: reason = "cloud failed"
     }
+    let heard = speaker.hasSounded
+    var entry = unlogged
     // Restarting the player reports an end that is not the end of this summary.
     readingSummary = nil
+    unlogged = nil
     speaker.speak(rest, voiceIdentifier: nil, speed: ReadingSpeed.current(in: settingsDefaults))
     readingSummary = agent
     guard speaker.isSpeaking else {
+      if heard { unlogged = entry }
+      logReading()
       endSummary()
       return false
     }
     localReason = reason
+    let local = Self.voiceTitle(nil)
+    entry?.source = "\(agent.name) (\(reason))"
+    if heard { entry?.voice += ", " + local } else { entry?.voice = local }
+    unlogged = entry
     // Paused while the request was on its way: the local reading waits too.
     if pauseRequested { speaker.pause() }
     return true
+  }
+
+  /// The name of a voice where no group title stands above it. Without an identifier the first local voice reads.
+  private static func voiceTitle(_ identifier: String?) -> String {
+    if let cloud = CloudVoice(identifier: identifier) { return "\(cloud.provider.name) · \(cloud.name) (AI)" }
+    if let holos = HolosVoice(identifier: identifier) { return holos.name }
+    let voices = Speaker.ukrainianVoices()
+    return (voices.first { $0.identifier == identifier } ?? voices.first).map(Speaker.title)
+      ?? String(localized: "No Ukrainian voice installed")
+  }
+
+  private func record(_ text: String, source: String, voice: String?, resume: String? = nil) {
+    record(text, source: source, voiceTitle: Self.voiceTitle(voice), resume: resume)
+  }
+
+  /// Called right after the reading starts: the start first reports the end of the previous one.
+  private func recordAtEnd(_ text: String, source: String, voice: String?, resume: String? = nil) {
+    unlogged = (text, source, Self.voiceTitle(voice), resume, Date())
+  }
+
+  /// A reading stopped before its first sound leaves no line.
+  private func logReading() {
+    guard let entry = unlogged else { return }
+    unlogged = nil
+    guard speaker.hasSounded || localReason != nil else { return }
+    record(entry.text, source: entry.source, voiceTitle: entry.voice, resume: entry.resume, at: entry.start)
+  }
+
+  private func record(_ text: String, source: String, voiceTitle: String, resume: String?, at date: Date = Date()) {
+    do { try readingLog?.append(source: source, voice: voiceTitle, characters: text.count, resume: resume, at: date) }
+    catch { log.error("reading log: \(error.localizedDescription, privacy: .public)") }
+    if settingsBuilt { refreshLogPane(settingsWindow) }
   }
 
   private static func line(_ agent: SummaryAgent, _ number: Int, _ outcome: String) -> String {
@@ -787,12 +849,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     guard let agent = SummaryAgent(rawValue: UInt8(sender.tag)) else { return }
     defer { refreshSettings(settingsWindow) }
     let enable = !summaries[agent]
-    if agent == .pi, enable,
-       let voice = CloudVoice(identifier: voicePreference.effectiveIdentifier(for: agent)) {
-      guard confirmCloudVoice(voice, agent: agent, upgrading: false),
-            voicePreference.effectiveIdentifier(for: agent) == voice.identifier else { return }
-    }
+    guard agent != .pi || !enable || allowsCloudVoice(for: agent) else { return }
     setSummaries(agent, enabled: enable)
+  }
+
+  /// True at once for a local voice. The user may change the voice while the question is open.
+  private func allowsCloudVoice(for agent: SummaryAgent) -> Bool {
+    guard let voice = CloudVoice(identifier: voicePreference.effectiveIdentifier(for: agent)) else { return true }
+    return confirmCloudVoice(voice, agent: agent, upgrading: false)
+      && voicePreference.effectiveIdentifier(for: agent) == voice.identifier
+  }
+
+  @objc private func toggleReviews() {
+    defer { refreshSettings(settingsWindow) }
+    let enable = !summaries[.review]
+    guard !enable || allowsCloudVoice(for: .review) else { return }
+    setSummaries(.review, enabled: enable)
   }
 
   private static func piCloudNotice(_ provider: CloudProvider) -> String {
@@ -885,7 +957,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   private func readSelection() {
-    // Let the clipboard fallback finish restoring the clipboard even after Stop.
+    // Let the copying of the selection finish even after Stop.
     guard !selectionInFlight, summaries.appIsEnabled else { return }
     waitingSelection = nil
     confirmation.cancel()
@@ -927,6 +999,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         self?.readRequestedAt = nil
         self?.showHolosError(error)
       }
+      recordAtEnd(text, source: "Selection", voice: voice.identifier)
       return
     }
     let cloudVoice = voicePreference.cloudVoice
@@ -934,6 +1007,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     readRoute = "\(translate ? "translated" : "original") \(cloudVoice?.name ?? "local"), \(text.count) characters"
     log.notice("reading: \(self.readRoute, privacy: .public)")
     guard translate || cloudVoice != nil else {
+      record(text, source: "Selection", voice: voicePreference.identifier)
       speaker.speak(text, voiceIdentifier: voicePreference.identifier, speed: speed)
       return
     }
@@ -956,6 +1030,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       self?.readRequestedAt = nil
       self?.showCloudError(error)
     }
+    recordAtEnd(text, source: translate ? "Selection, translated by OpenAI" : "Selection", voice: voicePreference.identifier)
   }
 
   private func askForKey(of provider: CloudProvider, _ text: String, interactive: Bool) {
@@ -1065,7 +1140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
   private func rebuildVoices(_ popup: NSPopUpButton, for agent: SummaryAgent? = nil) {
     guard let menu = popup.menu else { return }
-    fillVoices(menu, for: agent)
+    fillVoices(menu, for: agent, showsChoice: true)
     if agent == nil {
       menu.addItem(.separator())
       for (provider, action) in [(CloudProvider.openAI, #selector(setOpenAIKey)), (.gemini, #selector(setGeminiKey))] {
@@ -1076,7 +1151,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     popup.synchronizeTitleAndSelectedItem()
   }
 
-  private func fillVoices(_ menu: NSMenu, for agent: SummaryAgent? = nil) {
+  /// Voices are grouped by provider and then by category. A closed pop-up button can show only an item of its own
+  /// list, so `showsChoice` puts the chosen voice there too.
+  private func fillVoices(_ menu: NSMenu, for agent: SummaryAgent? = nil, showsChoice: Bool = false) {
     menu.removeAllItems()
     let voices = Speaker.ukrainianVoices()
     let selected: String?
@@ -1109,30 +1186,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
       menu.addItem(.separator())
     }
     let active = local ?? (agent == nil && !isOther && !isGone ? voices.first : nil)
-    for voice in voices {
-      add(Speaker.title(of: voice), voice.identifier, checked: voice.identifier == active?.identifier)
+    let chosen = active?.identifier ?? (isOther ? selected : nil)
+    if showsChoice, let chosen {
+      add(Self.voiceTitle(chosen), chosen, checked: true)
+      menu.addItem(.separator())
+    }
+    func addGroup(_ title: String, _ voices: [(name: String, identifier: String)], to parent: NSMenu = menu) {
+      let item = parent.addItem(withTitle: title, action: nil, keyEquivalent: "")
+      let submenu = NSMenu()
+      for voice in voices { add(voice.name, voice.identifier, checked: voice.identifier == chosen, to: submenu) }
+      item.submenu = submenu
+      item.state = voices.contains { $0.identifier == chosen } ? .on : .off
     }
     if voices.isEmpty {
       menu.addItem(withTitle: String(localized: "No Ukrainian voice installed"), action: nil, keyEquivalent: "").isEnabled = false
+    } else {
+      addGroup("Apple (TTS)", voices.map { (Speaker.title(of: $0), $0.identifier) })
     }
     for (title, group) in [(String(localized: "Holosy (only on this Mac)"), personal), (String(localized: "HolosTTS (only on this Mac)"), presets)]
     where !group.isEmpty {
-      menu.addItem(.separator())
-      menu.addItem(.sectionHeader(title: title))
-      for voice in group { add(voice.name, voice.identifier, checked: selected == voice.identifier) }
+      addGroup(title, group.map { ($0.name, $0.identifier) })
     }
-    menu.addItem(.separator())
-    // Gemini has too many voices for one list, so only the chosen one is in it, and a pop-up button can show it.
-    for voice in CloudVoice.allCases where voice.category == nil || voice == cloud {
-      add("\(voice.provider.name) · \(voice.name) (AI)", voice.identifier, checked: cloud == voice)
-    }
-    let gemini = NSMenu()
+    addGroup("\(CloudProvider.openAI.name) (AI)", CloudProvider.openAI.voices.map { ($0.name, $0.identifier) })
+    let gemini = menu.addItem(withTitle: "\(CloudProvider.gemini.name) (AI)", action: nil, keyEquivalent: "")
+    let categories = NSMenu()
     for category in GeminiVoice.categories {
-      let submenu = NSMenu()
-      for voice in category.voices { add(voice.name, voice.identifier, checked: cloud == .gemini(voice), to: submenu) }
-      gemini.addItem(withTitle: category.name, action: nil, keyEquivalent: "").submenu = submenu
+      addGroup(category.name, category.voices.map { ($0.name, $0.identifier) }, to: categories)
     }
-    menu.addItem(withTitle: "\(CloudProvider.gemini.name) (AI)", action: nil, keyEquivalent: "").submenu = gemini
+    gemini.submenu = categories
+    gemini.state = cloud?.provider == .gemini ? .on : .off
   }
 
   @objc private func selectVoice(_ sender: NSMenuItem) {

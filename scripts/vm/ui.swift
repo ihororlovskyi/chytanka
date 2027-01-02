@@ -167,9 +167,9 @@ func run(_ arguments: [String]) throws {
         return false
       }
     }
-  case "press", "increment":
+  case "press", "increment", "decrement":
     let element = try find(argument(1), argument(2), argument(3))
-    let action = argument(0) == "press" ? kAXPressAction : kAXIncrementAction
+    let action = ["press": kAXPressAction, "increment": kAXIncrementAction][argument(0)] ?? kAXDecrementAction
     // An opened menu or a modal dialog keeps the call busy until it closes.
     AXUIElementSetMessagingTimeout(element, 2)
     let result = AXUIElementPerformAction(element, action as CFString)
@@ -194,7 +194,7 @@ func run(_ arguments: [String]) throws {
   case "clipboard":
     print(NSPasteboard.general.string(forType: .string) ?? "")
   default:
-    throw Failure(text: "commands: windows, dump APP, press|increment APP ROLE NAME, click|right-click X Y | APP ROLE NAME, key CODE [MODIFIERS], type TEXT, selection APP ROLE NAME, clipboard")
+    throw Failure(text: "commands: windows, dump APP, press|increment|decrement APP ROLE NAME, click|right-click X Y | APP ROLE NAME, key CODE [MODIFIERS], type TEXT, selection APP ROLE NAME, clipboard")
   }
 }
 

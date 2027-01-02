@@ -3,4 +3,4 @@
 .swiftpm/
 build/
 *.local*
-.env
+*.env*

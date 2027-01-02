@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.0.13
+
+### English
+
+- **Voices** in the menu and the voice lists in **Settings** are sorted by provider: **Apple (TTS)**, the local voices on your Mac, **OpenAI (AI)** and **Gemini (AI)** with its categories. Check marks lead to the chosen voice.
+- **Voice** and **Reading Speed** moved from the **General** tab of **Settings** to the top of **Voices**.
+- **Reading Speed** has three steps: 75%, 100% and 125%. A speed chosen earlier becomes the nearest one: 85% becomes 75%, 115% and 130% become 125%.
+- **Read Selection** also puts the selected text on the clipboard and clears the selection in apps that allow it.
+- Each reading adds a line to `~/Library/Logs/Chytanka/reading.log` on your Mac: the time, the source, the voice, the number of characters and, for an agent summary, the command that resumes its session. The text is never written.
+- **Log** is a new tab of **Settings** with the latest readings. It copies the command that resumes a session, shows the file in Finder and clears the log.
+- The sign `♆` of the **Chytanka Symbols** font is one cell wide, so selecting the text beside it in a terminal no longer hides a part of it. Install the font from the app again to get it.
+- In a selection the sign `♆` is read as «Читанка».
+- When macOS speaks the whole text but never reports the end, Chytanka now ends the reading by itself. Before, the icon kept showing a reading until you pressed **Stop**.
+- Only the sessions you start yourself are read aloud. Reviewers and other sessions that an agent or a program starts stay silent. Reconnect Pi once for this.
+- **Cross-review: Start and Results** is a new switch on the **Agents** tab for the spoken status of a review. It is off at first and no longer depends on the switch of **Codex CLI**.
+
+### Українською
+
+- **Голоси** в меню та списки голосів у **Налаштуваннях** поділені за провайдерами: **Apple (TTS)**, локальні голоси на вашому Mac, **OpenAI (AI)** і **Gemini (AI)** з категоріями. Позначки ведуть до вибраного голосу.
+- **Голос** і **Швидкість читання** перенесено з вкладки **Загальні** в **Налаштуваннях** на початок вкладки **Голоси**.
+- **Швидкість читання** має три позначки: 75%, 100% і 125%. Вибрана раніше швидкість стає найближчою: 85% стає 75%, а 115% і 130% стають 125%.
+- **Прочитати виділене** також кладе виділений текст у буфер обміну й знімає виділення там, де програма це дозволяє.
+- Кожне читання додає рядок у `~/Library/Logs/Chytanka/reading.log` на вашому Mac: час, джерело, голос, кількість символів, а для висновку агента - команду, що продовжує його сесію. Сам текст не записується.
+- **Журнал** - нова вкладка **Налаштувань** з останніми читаннями. Вона копіює команду, що продовжує сесію, показує файл у Finder і очищає журнал.
+- Знак `♆` у шрифті **Chytanka Symbols** має ширину однієї клітинки, тому виділення тексту поруч у терміналі більше не ховає його частину. Щоб отримати зміну, установіть шрифт із програми ще раз.
+- У виділеному тексті знак `♆` читається як «Читанка».
+- Коли macOS вимовляє весь текст, але не повідомляє про кінець, Читанка тепер завершує читання сама. Раніше піктограма показувала читання, доки ви не натиснете **Зупинити**.
+- Вголос читаються лише сесії, які запустили ви. Рецензенти й інші сесії, які запускає агент чи програма, мовчать. Для цього один раз підключіть Pi заново.
+- **Крос-рев’ю: початок і результати** - новий перемикач на вкладці **Агенти** для голосового статусу рев’ю. Спершу він вимкнений і більше не залежить від перемикача **Codex CLI**.
+
 ## v0.0.12
 
 ### English

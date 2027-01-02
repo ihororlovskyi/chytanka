@@ -12,6 +12,7 @@ passed, 1 a check failed, 2 nothing was started, 3 nothing failed but some check
 """
 import argparse
 import contextlib
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -45,6 +46,7 @@ LONG = ("Перевірка номер {}. Це синтетичний текс�
         "встигнути натиснути клавішу. Третє речення теж спокійне і довге, воно нічого не означає.")
 # For checks that interrupt the reading: a busy Mac can need many seconds between two steps. The adapter takes 600 signs.
 ENDLESS = LONG + " Далі йде ще кілька таких самих речень." * 9
+SPEEDS = (75, 100, 125)
 # Sentences to recognize in the recorded sound. The last one is never given to the app.
 SPOKEN = ["Синя чашка стоїть на столі біля вікна.", "Завтра ми поїдемо потягом до моря."]
 PAGE = "Моя сестра вирощує помідори за старим парканом."
@@ -59,6 +61,14 @@ for number, text in json.load(sys.stdin):
            "last_assistant_message": "Готово.\\n\\n♆ " + text}
   subprocess.run(["/usr/bin/python3", "/Applications/Chytanka.app/Contents/Resources/agent-stop.py", "claude-parallel"],
                  input=json.dumps(event).encode(), check=True)
+'''
+
+# The status of a review, the way the script of the skill cross-review sends it: in the name of Codex, without a folder.
+REVIEW = '''import json, subprocess, sys
+event = {"hook_event_name": "Stop", "session_id": "cross-review:codex:/tmp", "turn_id": sys.argv[1], "prompt_id": sys.argv[1],
+         "last_assistant_message": "♆ Кодекс, рев'ю, раунд один. Зауважень немає."}
+subprocess.run(["/usr/bin/python3", "-I", "/Applications/Chytanka.app/Contents/Resources/agent-stop.py", "codex"],
+               input=json.dumps(event).encode(), check=True, stdout=subprocess.DEVNULL)
 '''
 
 
@@ -252,6 +262,47 @@ def check_speed(vm, app):
   return f"{before} % to {after} %, shown and saved"
 
 
+def reading_seconds(vm, app):
+  """How long one summary sounds, by the clock of the system log."""
+  since = app.mark()
+  app.send([LONG])
+  app.wait_log(since, "end finished", 90)
+  lines = vm.run(f"/usr/bin/log show --start '{since}' --info --style ndjson --predicate 'subsystem == \"{BUNDLE}\"'",
+                 timeout=90).stdout.decode().splitlines()
+  events = [json.loads(line) for line in lines if '"eventMessage"' in line]
+  start, end = (datetime.strptime(event["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z") for event in events
+                if re.match(r"summary .*(start|end finished)$", event["eventMessage"]))
+  return (end - start).total_seconds()
+
+
+def check_speeds(vm, app):
+  """Three speeds. A speed that only an older version offers becomes the nearest one and stays saved."""
+  kept = int(saved(vm, "chytanka.speed"))
+  if shown_speed(vm, app) != min(SPEEDS, key=lambda speed: abs(speed - kept)):
+    raise Failed(f"saved {kept} %, shown {shown_speed(vm, app)} %")
+  app.quit()
+  vm.run(f"defaults write {BUNDLE} chytanka.speed -int 130")
+  since = app.mark()
+  vm.run(f"open {APP}")
+  app.wait_log(since, "launched, accessibility trusted", 60)
+  time.sleep(3)
+  dismiss_permission(vm)
+  if (shown_speed(vm, app), saved(vm, "chytanka.speed")) != (125, "130"):
+    raise Failed(f"130 % of an older version: shown {shown_speed(vm, app)} %, saved {saved(vm, 'chytanka.speed')} %")
+  vm.screenshot("reading-speed")
+  seconds = {125: reading_seconds(vm, app)}
+  # One step too many at both ends: there is nothing beyond them.
+  for action, speed in (("decrement", 100), ("decrement", 75), ("decrement", 75), ("increment", 100), ("increment", 125), ("increment", 125)):
+    vm.ui(action, BUNDLE, "AXSlider", "Reading Speed")
+    vm.wait_for(f"{speed} % after {action}", lambda: (shown_speed(vm, app), saved(vm, "chytanka.speed")) == (speed, str(speed)))
+    if speed not in seconds:
+      seconds[speed] = reading_seconds(vm, app)
+  if not seconds[75] > seconds[100] > seconds[125]:
+    raise Failed(f"seconds of one summary: {seconds}")
+  return (f"{kept} % kept by the update and 130 % of an older version show the nearest speed, then only 75, 100 and 125 %; one summary takes "
+          + ", ".join(f"{seconds[speed]:.1f} s at {speed} %" for speed in SPEEDS))
+
+
 def saved(vm, key):
   return vm.run(f"defaults read {BUNDLE} {key}").text
 
@@ -275,6 +326,42 @@ def check_queue(vm, app, sound):
     read()
     return "two summaries read one after another, each to the end"
   return "two summaries in order, " + heard(vm, "queue", read, SUMMARIES, [UNSPOKEN])
+
+
+def check_reviews(vm, app):
+  """The reviews have a switch of their own. It is off at first and leaves the sessions of the agents alone."""
+  script = vm.write("review.py", REVIEW)
+
+  def read(turn, sources):
+    since = app.mark()
+    vm.run(f"/usr/bin/python3 {script} {turn}")
+    app.send([SHORT])
+    app.wait_log(since, "claude end finished", 60)
+    events = [re.sub(r"summary \d+ ", "", line) for line in app.log(since) if line.startswith("summary")]
+    if events != [f"{source} {event}" for source in sources for event in ("start", "end finished")]:
+      raise Failed(f"events: {events}")
+  read("first", ["claude"])
+  app.set_switch("Agents", "AXCheckBox", "Cross-review: Start and Results", True)
+  vm.screenshot("reviews")
+  read("second", ["review", "claude"])
+  app.set_switch("Agents", "AXCheckBox", "Cross-review: Start and Results", False)
+  read("third", ["claude"])
+  return "silent at first, read while its switch is on, silent again; the summary of Claude Code is read each time"
+
+
+def check_foreign(vm, app):
+  """A session that a program started ("claude -p") is silent, the one of the user after it is read."""
+  since = app.mark()
+  event = {"hook_event_name": "Stop", "session_id": "vm-foreign", "prompt_id": since, "cwd": "/tmp", "last_assistant_message": "♆ " + SHORT.format(0)}
+  vm.run(f"CLAUDE_CODE_ENTRYPOINT=sdk-cli /usr/bin/python3 {APP}/Contents/Resources/agent-stop.py claude-parallel",
+         stdin=json.dumps(event).encode())
+  app.send([SHORT])
+  app.wait_log(since, "claude end finished", 60)
+  time.sleep(3)
+  events = [line for line in app.log(since) if line.startswith("summary")]
+  if len(events) != 2:
+    raise Failed(f"events: {events}")
+  return "only the session of the user is read"
 
 
 def check_pause(vm, app):
@@ -377,7 +464,12 @@ def common_checks(report, vm, app, key, update_message, opened):
   check("voice", "voice and its sample", lambda: check_voice(vm, app, "sample" if key == "stable" else None))
   # The stable version starts at the normal speed. The candidate keeps the changed one, its sound is checked later.
   check("queue", "queue of agent summaries", lambda: check_queue(vm, app, key == "stable"))
-  check("speed", "reading speed", lambda: check_speed(vm, app))
+  if key == "stable":
+    check("speed", "reading speed", lambda: check_speed(vm, app))
+  else:
+    check("speed", "three reading speeds", lambda: check_speeds(vm, app), [f"{key}-queue"])
+    check("reviews", "start and results of a review", lambda: check_reviews(vm, app), [f"{key}-queue"])
+    check("foreign", "a session that a program started", lambda: check_foreign(vm, app), [f"{key}-queue"])
   check("pause", "Escape pauses and resumes", lambda: check_pause(vm, app), [f"{key}-queue"])
   check("stop-menu", "Stop in the menu", lambda: check_stop(vm, app, lambda: app.menu("Stop")), [f"{key}-queue"])
   check("stop-key", "Control-Escape stops", lambda: check_stop(
@@ -444,6 +536,9 @@ def check_kept(vm, before):
 
 
 def uninstall(vm, app):
+  # macOS writes a changed setting to its file a few seconds later, also after the app and the file are gone. The
+  # checks before this one change settings: in an experiment the file came back 4 times of 6, and never after 15 s.
+  time.sleep(15)
   output = vm.run(f"HOMEBREW_NO_AUTO_UPDATE=1 brew uninstall --zap --cask {CASK}", timeout=180).text
   if app.running() or vm.run(f"test -e {APP}", check=False).returncode == 0:
     raise Failed("the app is still there")

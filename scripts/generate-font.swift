@@ -9,8 +9,8 @@ let code = 0x2646
 
 // Metrics of Menlo, so that the font can come first in a list without changing the rows.
 let em = 2048, advance = 1233, ascent = 1901, descent = 483, capHeight = 1493
-// The figure is a cell and a half wide. The space after it leaves room for the second cell.
-let width = 1850.0, left = 30.0
+// The figure stays inside its cell: a terminal paints the selection of the next cell over anything wider.
+let width = 1173.0, left = 30.0
 
 func figure() throws -> CGPath {
   let svg = try String(contentsOf: resources.appendingPathComponent("Status-Idle.svg"), encoding: .utf8)
@@ -33,7 +33,7 @@ func figure() throws -> CGPath {
       }
     }
   }
-  // A little heavier than in the menu bar, like the letters of Menlo.
+  // A little heavier than in the menu bar. With the weight of Menlo the figure would close up in small sizes.
   let outline = path.copy(strokingWithWidth: 6, lineCap: .round, lineJoin: .round, miterLimit: 10).normalized()
   let box = outline.boundingBoxOfPath, scale = width / box.width
   var place = CGAffineTransform(translationX: left, y: Double(capHeight) / 2)
@@ -101,7 +101,7 @@ table("hhea") {
 }
 table("head") {
   // No dates, so that the same drawing gives the same file.
-  $0.u32(0x10000, 0x10000, 0, 0x5f0f3cf5)
+  $0.u32(0x10000, 0x10042, 0, 0x5f0f3cf5)
   $0.u16(0b11, em)
   $0.u32(0, 0, 0, 0)
   $0.u16(minX, minY, maxX, maxY, 0, 8, 2, 1, 0)
@@ -126,8 +126,8 @@ table("OS/2") {
   $0.u16(1120, capHeight, 0, 0x20, 1)
 }
 table("name") {
-  let names = [(1, "Chytanka Symbols"), (2, "Regular"), (3, "Chytanka Symbols 1"), (4, "Chytanka Symbols"),
-               (5, "Version 1.000"), (6, "ChytankaSymbols")].map { ($0.0, $0.1.data(using: .utf16BigEndian)!) }
+  let names = [(1, "Chytanka Symbols"), (2, "Regular"), (3, "Chytanka Symbols 1.001"), (4, "Chytanka Symbols"),
+               (5, "Version 1.001"), (6, "ChytankaSymbols")].map { ($0.0, $0.1.data(using: .utf16BigEndian)!) }
   $0.u16(0, names.count, 6 + 12 * names.count)
   var offset = 0
   for (id, text) in names { $0.u16(3, 1, 0x409, id, text.count, offset); offset += text.count }

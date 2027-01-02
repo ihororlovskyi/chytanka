@@ -30,6 +30,43 @@ final class SettingsMenuTests: XCTestCase {
   }
 
   @MainActor
+  func testReviewsAskBeforeACloudVoiceReadsThem() throws {
+    _ = NSApplication.shared
+    let defaults = try makeDefaults()
+    let preference = VoicePreference(in: defaults)
+    let delegate = AppDelegate(speaker: Speaker(enqueue: { _, _ in }), feedback: Speaker(enqueue: { _, _ in }), settingsDefaults: defaults)
+    let window = delegate.settingsWindow
+    var questions = 0
+    func click(answer: NSApplication.ModalResponse) {
+      let timer = Timer(timeInterval: 0.1, repeats: false) { _ in
+        MainActor.assumeIsolated {
+          questions += 1
+          NSApp.stopModal(withCode: answer)
+        }
+      }
+      RunLoop.main.add(timer, forMode: .modalPanel)
+      // Off while no socket is open, as in this test.
+      window.reviews.isEnabled = true
+      window.reviews.performClick(nil)
+      timer.invalidate()
+    }
+    click(answer: .alertFirstButtonReturn)
+    XCTAssertTrue(delegate.summaries[.review] && window.reviews.state == .on)
+    click(answer: .alertFirstButtonReturn)
+    XCTAssertEqual(questions, 0, "a local voice needs no question")
+
+    preference.select(OpenAIVoice.sage.identifier, for: nil) { _ in true }
+    click(answer: .alertFirstButtonReturn)
+    XCTAssertTrue(!delegate.summaries[.review] && window.reviews.state == .off)
+    click(answer: .alertSecondButtonReturn)
+    XCTAssertTrue(delegate.summaries[.review] && window.reviews.state == .on)
+    XCTAssertEqual(questions, 2)
+    click(answer: .alertFirstButtonReturn)
+    XCTAssertFalse(delegate.summaries[.review])
+    XCTAssertEqual(questions, 2, "switching off needs no question")
+  }
+
+  @MainActor
   func testMenuRowsStayTheSameInEveryState() async throws {
     _ = NSApplication.shared
     let speaker = Speaker(pauseSpeech: { _ in true }, resumeSpeech: { _ in true }, enqueue: { _, _ in })
@@ -136,7 +173,7 @@ final class SettingsMenuTests: XCTestCase {
   func testMainScreenControlsAndPersistence() async throws {
     _ = NSApplication.shared
     let defaults = try makeDefaults()
-    ReadingSpeed.fast.save(in: defaults)
+    defaults.set(130, forKey: "chytanka.speed")
     let translation = TranslationPreference(in: defaults)
     translation.isEnabled = true
     let delegate = AppDelegate(settingsDefaults: defaults)
@@ -144,12 +181,14 @@ final class SettingsMenuTests: XCTestCase {
     XCTAssertEqual(window.title, "Chytanka Settings")
     XCTAssertTrue(window.canBecomeKey && !window.isReleasedWhenClosed)
     XCTAssertEqual(window.selectedSpeed, .fast)
-    XCTAssertEqual(window.speedValue.stringValue, "115%")
-    XCTAssertEqual(window.speed.numberOfTickMarks, 5)
+    XCTAssertEqual(window.speedValue.stringValue, "125%")
+    XCTAssertEqual(window.speed.numberOfTickMarks, 3)
     XCTAssertTrue(window.speed.allowsTickMarkValuesOnly)
     XCTAssertEqual(window.translation.state, .on)
-    for control in [window.enabled, window.voice, window.speed, window.translation, window.login] as [NSControl] {
-      XCTAssertTrue(control.window === window)
+    for (page, controls) in [(.general, [window.enabled, window.translation, window.login]), (.voices, [window.voice, window.speed])]
+      as [(SettingsWindow.Page, [NSControl])] {
+      window.show(page)
+      XCTAssertTrue(controls.allSatisfy { $0.window === window })
     }
     for (index, speed) in ReadingSpeed.allCases.enumerated() {
       window.speed.integerValue = index
@@ -161,7 +200,7 @@ final class SettingsMenuTests: XCTestCase {
     XCTAssertFalse(translation.isEnabled)
     let reopened = AppDelegate(settingsDefaults: defaults).settingsWindow
     XCTAssertEqual(reopened.translation.state, .off)
-    XCTAssertEqual(reopened.selectedSpeed, .faster)
+    XCTAssertEqual(reopened.selectedSpeed, .fast)
   }
 
   @MainActor
@@ -290,6 +329,29 @@ final class SettingsMenuTests: XCTestCase {
     claude.read.performClick(nil)
     XCTAssertFalse(delegate.summaries[.claude])
     XCTAssertTrue(delegate.summaries.isEnabled)
+    // The reviews are off at first. Switching them off stops only their own status.
+    XCTAssertTrue(window.reviews.window === window && window.reviews.state == .off)
+    func review(_ state: NSControl.StateValue) {
+      window.reviews.state = state
+      _ = window.reviews.sendAction(window.reviews.action, to: window.reviews.target)
+    }
+    func wait(for text: String) async throws {
+      let limit = ContinuousClock.now + .seconds(3)
+      while queued.last != text, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+      XCTAssertEqual(queued.last, text)
+    }
+    delegate.readSummary(.review, "Вимкнене рев’ю.")
+    review(.on)
+    delegate.summaries[.claude] = true
+    delegate.readSummary(.review, "Початок рев’ю.")
+    delegate.readSummary(.claude, "П’ятий.")
+    try await wait(for: "Початок рев’ю.")
+    XCTAssertFalse(queued.contains("Вимкнене рев’ю."))
+    review(.off)
+    XCTAssertFalse(delegate.summaries[.review])
+    XCTAssertTrue(delegate.summaries[.claude])
+    try await wait(for: "П’ятий.")
+    speaker.stop()
     window.show(.general)
     XCTAssertNil(claude.voice.window)
   }

@@ -706,6 +706,111 @@ final class SummaryQueueTests: XCTestCase {
     }
   }
 
+  /// One line per summary, whichever voices read it.
+  @MainActor
+  func testASummaryIsLoggedOnceWithTheVoicesThatReadIt() async throws {
+    let local = Speaker.title(of: try XCTUnwrap(Speaker.ukrainianVoices().first, "Requires a Ukrainian system voice"))
+    let cloud = "OpenAI · Marin (AI)"
+    func log(_ rig: Rig) -> ReadingLog {
+      let log = ReadingLog(file: FileManager.default.temporaryDirectory.appendingPathComponent(rig.suite + "/reading.log"))
+      rig.app.readingLog = log
+      addTeardownBlock { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
+      return log
+    }
+    func lines(_ log: ReadingLog) -> [String] {
+      log.entries().reversed().map { "\($0.source) | \($0.voice) | \($0.characters) | \($0.resume ?? "")" }
+    }
+
+    // The cloud never answers: only the local voice is named.
+    let silent = try Rig(locked: true)
+    defer { silent.close() }
+    silent.keychain.answerAlways(.missing)
+    let silentLog = log(silent)
+    silent.app.readSummary(.claude, "Перший.", session: "hash", resume: "claude --resume a-1")
+    try await silent.wait { silent.manual.count == 1 }
+    silent.finishManual()
+    try await silent.wait { !silentLog.entries().isEmpty }
+    try await silent.settle()
+    XCTAssertEqual(lines(silentLog), ["Claude Code (no key) | \(local) | 7 | claude --resume a-1"])
+
+    // The cloud reads one sentence and fails in the second.
+    let rig = try Rig()
+    defer { rig.close() }
+    let rigLog = log(rig)
+    rig.app.readSummary(.claude, "Перше речення. Друге речення.")
+    try await rig.wait { rig.players.count == 1 }
+    rig.finish()
+    try await rig.wait { rig.players.count == 2 }
+    rig.finish(success: false)
+    try await rig.wait { rig.manual.count == 1 }
+    rig.finishManual()
+    try await rig.wait { !rigLog.entries().isEmpty }
+    // The cloud reads everything, then a reading is stopped, then one ends because the app quits.
+    rig.app.readSummary(.codex, "Другий.")
+    try await rig.wait { rig.players.count == 3 }
+    rig.finish()
+    try await rig.wait { rigLog.entries().count == 2 }
+    rig.app.readSummary(.pi, "Третій.")
+    try await rig.wait { rig.players.count == 4 }
+    rig.press("Stop")
+    rig.stopped()
+    try await rig.wait { rigLog.entries().count == 3 }
+    rig.app.readSummary(.pi, "Четвертий.")
+    try await rig.wait { rig.players.count == 5 }
+    rig.app.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+    XCTAssertEqual(lines(rigLog), [
+      "Claude Code (cloud failed) | \(cloud), \(local) | 29 | ",
+      "Codex CLI | \(cloud) | 7 | ",
+      "Pi | \(cloud) | 7 | ",
+      "Pi | \(cloud) | 10 | ",
+    ])
+  }
+
+  /// Stopped while the cloud still prepares the first sentence: nothing sounded, so nothing is logged.
+  @MainActor
+  func testAReadingWithoutSoundIsNotLogged() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    let log = ReadingLog(file: FileManager.default.temporaryDirectory.appendingPathComponent(rig.suite + "/reading.log"))
+    defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
+    rig.app.readingLog = log
+    // One earlier reading that sounded must not count for the next one.
+    for sounds in [true, false] {
+      if sounds { rig.cloud.set { _ in nil } } else { rig.cloud.set { _ in try await Task.sleep(for: .seconds(60)); return nil } }
+      rig.app.readSummary(.claude, sounds ? "Перший." : "Другий.")
+      try await rig.wait { rig.spoken.all.count == (sounds ? 1 : 2) }
+      if sounds { try await rig.wait { rig.players.count == 1 }; rig.finish() } else { rig.press("Stop") }
+      try await rig.wait { !rig.speaker.isSpeaking }
+      try await rig.settle()
+      XCTAssertEqual(log.entries().map(\.characters), [7])
+    }
+    XCTAssertEqual(log.entries().map(\.source), ["Claude Code"])
+  }
+
+  /// A summary keeps the folder it came from, whatever the session does while it waits.
+  @MainActor
+  func testAWaitingSummaryKeepsItsResumeCommand() async throws {
+    let rig = try Rig()
+    defer { rig.close() }
+    let log = ReadingLog(file: FileManager.default.temporaryDirectory.appendingPathComponent(rig.suite + "/reading.log"))
+    defer { try? FileManager.default.removeItem(at: log.file.deletingLastPathComponent()) }
+    rig.app.readingLog = log
+    for folder in ["/tmp/a", "/tmp/b", "/tmp/c"] {
+      rig.app.readSummary(.codex, folder, session: "hash", resume: AgentSession(id: "s-1", folder: folder)?.resumeCommand(for: .codex))
+    }
+    rig.app.readSummary(.codex, "/tmp/d", session: "other", resume: AgentSession(id: "s-2", folder: "/tmp/d")?.resumeCommand(for: .codex))
+    rig.app.endSession("hash")
+    for number in 1...4 {
+      try await rig.wait { rig.players.count == number }
+      rig.finish()
+      try await rig.wait { log.entries().count == number }
+    }
+    XCTAssertEqual(log.entries().reversed().map(\.resume), [
+      "cd '/tmp/a' && codex resume s-1", "cd '/tmp/b' && codex resume s-1",
+      "cd '/tmp/c' && codex resume s-1", "cd '/tmp/d' && codex resume s-2",
+    ])
+  }
+
   @MainActor
   func testSettingsSaysSoAndOnlyItsButtonAsks() async throws {
     let rig = try Rig(locked: true)
@@ -985,7 +1090,7 @@ final class SummaryQueueTests: XCTestCase {
     try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: home) }
     var received: [String] = []
-    try rig.app.summaries.listen(home: home) { agent, text, _ in
+    try rig.app.summaries.listen(home: home) { agent, text, _, _ in
       received.append(text)
       rig.app.readSummary(agent, text)
     }
@@ -1010,7 +1115,7 @@ final class SummaryQueueTests: XCTestCase {
       process.standardOutput = FileHandle.nullDevice
       let data = try JSONSerialization.data(withJSONObject: [
         "hook_event_name": "Stop", "session_id": mode, "turn_id": turn, "prompt_id": turn,
-        "last_assistant_message": "Підсумок для Читанки: " + text,
+        "last_assistant_message": "Підсумок для Читанки: " + text, "cwd": home.path,
       ])
       try process.run()
       input.fileHandleForWriting.write(data)
@@ -1071,7 +1176,7 @@ final class SummaryQueueTests: XCTestCase {
     process.standardInput = input
     try process.run()
     input.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: [
-      "hook_event_name": "Stop", "session_id": "s",
+      "hook_event_name": "Stop", "session_id": "s", "cwd": home.path,
       "last_assistant_message": "Підсумок для Читанки: " + String(repeating: "слово ", count: 90),
     ]))
     try input.fileHandleForWriting.close()
@@ -1080,7 +1185,8 @@ final class SummaryQueueTests: XCTestCase {
     var summary = 0
     var timeout = timeval(tv_sec: 2, tv_usec: 0)
     setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-    for _ in 0...sent {
+    // The identity of the session comes right before the summary.
+    for _ in 0...(sent + 1) {
       let count = recv(server, &bytes, bytes.count, 0)
       if count > 500 { summary += 1 }
     }

@@ -66,7 +66,7 @@ final class VoicesPaneTests: XCTestCase {
     let rig = Rig(key: .missing)
     defer { rig.close() }
     let window = rig.delegate.settingsWindow
-    XCTAssertEqual(window.toolbar?.items.map(\.label), ["General", "Voices", "Agents"])
+    XCTAssertEqual(window.toolbar?.items.map(\.label), ["General", "Voices", "Agents", "Log"])
     window.show(.voices)
     XCTAssertTrue(window.contentView === rig.pane)
     XCTAssertEqual(window.toolbar?.selectedItemIdentifier?.rawValue, "voices")
@@ -108,7 +108,7 @@ final class VoicesPaneTests: XCTestCase {
     // Out of the pool a voice can still be chosen by hand.
     for voice in local { try rig.row(voice).include.performClick(nil) }
     XCTAssertEqual(rig.delegate.pooledVoices, [sage, ash])
-    XCTAssertTrue(local.allSatisfy { id in rig.delegate.settingsWindow.voice.itemArray.contains { $0.title == Speaker.ukrainianVoices().first { $0.identifier == id }.map(Speaker.title) } })
+    XCTAssertTrue(local.allSatisfy { id in rig.delegate.settingsWindow.voice.menu!.leaves.contains { $0.title == Speaker.ukrainianVoices().first { $0.identifier == id }.map(Speaker.title) } })
     rig.delegate.dropFromPool(.openAI)
     XCTAssertEqual(rig.delegate.pooledVoices, [])
     XCTAssertEqual(rig.requests.all, [], "choosing sends nothing")

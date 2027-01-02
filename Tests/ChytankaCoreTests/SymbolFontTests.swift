@@ -18,6 +18,6 @@ final class SymbolFontTests: XCTestCase {
     let cell = CTFontGetAdvancesForGlyphs(menlo, .horizontal, &letter, nil, 1)
     XCTAssertEqual(CTFontGetAdvancesForGlyphs(font, .horizontal, &mark, nil, 1), cell, accuracy: 1)
     let box = CTFontGetBoundingRectsForGlyphs(font, .horizontal, &mark, nil, 1)
-    XCTAssertTrue(box.minX >= 0 && box.maxX < 2 * cell && box.minY >= -CTFontGetDescent(font) && box.maxY <= CTFontGetAscent(font))
+    XCTAssertTrue(box.minX >= 0 && box.maxX <= cell && box.minY >= -CTFontGetDescent(font) && box.maxY <= CTFontGetAscent(font))
   }
 }

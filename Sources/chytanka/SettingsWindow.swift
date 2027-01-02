@@ -1,10 +1,10 @@
 import AppKit
 import ChytankaCore
 
-/// One window with three tabs: General, Voices and Agents.
+/// One window with four tabs: General, Voices, Agents and Log.
 @MainActor
 final class SettingsWindow: NSWindow, NSToolbarDelegate {
-  enum Page: String, CaseIterable { case general, voices, agents }
+  enum Page: String, CaseIterable { case general, voices, agents, log }
 
   struct AgentControls {
     let read: NSButton
@@ -21,6 +21,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   let translation = SettingsWindow.checkbox(String(localized: "Translate English Selections"))
   let summaries = NSSwitch()
   let sessionVoices = SettingsWindow.checkbox(String(localized: "Random Voice for Each Session"))
+  let reviews = SettingsWindow.checkbox(String(localized: "Cross-review: Start and Results"))
   let agents: [SummaryAgent: AgentControls]
   let keyNotice = NSTextField(wrappingLabelWithString: "")
   let allowKey = NSButton(title: String(localized: "Allow Access…"), target: nil, action: nil)
@@ -29,16 +30,19 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
 
   private lazy var generalScreen = makeGeneralScreen()
   private lazy var agentsScreen = makeAgentsScreen()
-  let voicesPane = VoicesPane(width: SettingsWindow.width)
+  private(set) lazy var voicesPane = VoicesPane(width: SettingsWindow.width, header: makeVoiceHeader())
+  private(set) lazy var logPane = LogPane(width: SettingsWindow.width)
   private(set) var page = Page.general
   /// Called when the Voices tab opens.
   var onShowVoices: (() -> Void)?
+  /// Called when the Log tab opens.
+  var onShowLog: (() -> Void)?
 
   private static let width: CGFloat = 440
   private static let controlWidth: CGFloat = 215
 
   init() {
-    agents = Dictionary(uniqueKeysWithValues: SummaryAgent.allCases.map { agent in
+    agents = Dictionary(uniqueKeysWithValues: SummaryAgent.connected.map { agent in
       let read = NSButton(checkboxWithTitle: String(localized: "Read Summaries"), target: nil, action: nil)
       let voice = NSPopUpButton(frame: .zero, pullsDown: false)
       let manage = NSButton(title: String(localized: "Manage Connection…"), target: nil, action: nil)
@@ -78,7 +82,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
 
   /// One quiet line under Voice while the voices of a cloud provider cannot be used.
   func show(keyAccess: CloudKey.Access, provider: CloudProvider) {
-    _ = generalScreen
+    _ = voicesPane
     switch keyAccess {
     case .denied: keyNotice.stringValue = String(format: String(localized: "%@ key needs access. Summaries use a local voice for now."), provider.name)
     case .missing: keyNotice.stringValue = String(format: String(localized: "No %@ key. Summaries use a local voice for now."), provider.name)
@@ -87,7 +91,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     keyRow.isHidden = keyAccess == .unknown || keyAccess == .ready
     // A missing key is added from the Voice list; there is nothing to allow.
     allowKey.isHidden = keyAccess != .denied
-    if page == .general { show(.general) }
+    if page == .voices { show(.voices) }
   }
 
   func show(summariesAvailable: Bool) {
@@ -120,6 +124,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     case .general: (String(localized: "General"), "gearshape")
     case .voices: (String(localized: "Voices"), "waveform")
     case .agents: (String(localized: "Agents"), "terminal")
+    case .log: (String(localized: "Log"), "list.bullet.rectangle")
     }
     let item = NSToolbarItem(itemIdentifier: identifier)
     item.label = label
@@ -130,23 +135,36 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
   }
 
   func show(_ page: Page) {
-    let opened = page == .voices && self.page != .voices
+    let opened = page != self.page
     self.page = page
     toolbar?.selectedItemIdentifier = .init(page.rawValue)
     let content: NSView = switch page {
     case .general: generalScreen
     case .voices: voicesPane
     case .agents: agentsScreen
+    case .log: logPane
     }
     let top = frame.maxY
     contentView = content
     setContentSize(content.fittingSize)
     // Keep the title bar in place when the tabs differ in height.
     if isVisible { setFrameTopLeftPoint(NSPoint(x: frame.minX, y: top)) }
-    if opened { onShowVoices?() }
+    if opened && page == .voices { onShowVoices?() }
+    if opened && page == .log { onShowLog?() }
   }
 
   private func makeGeneralScreen() -> NSView {
+    Self.screen([
+      Self.section(String(localized: "General"), [
+        Self.row(Self.label(String(localized: "Enabled")), enabled),
+        Self.row(loginLabel, login),
+        Self.row(Self.label(String(localized: "Translate English Selections")), translation),
+      ]),
+    ])
+  }
+
+  /// The default voice and its speed, above the list of all voices.
+  private func makeVoiceHeader() -> NSView {
     keyNotice.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     keyNotice.textColor = .secondaryLabelColor
     keyNotice.isSelectable = false
@@ -158,26 +176,27 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     speedControls.spacing = 10
     speedValue.widthAnchor.constraint(equalToConstant: 42).isActive = true
     for control in [voice, speedControls] { control.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true }
-    return Self.screen([
-      Self.section(String(localized: "General"), [
-        Self.row(Self.label(String(localized: "Enabled")), enabled),
-        Self.row(loginLabel, login),
-        Self.row(Self.label(String(localized: "Translate English Selections")), translation),
-      ]),
+    let header = NSStackView(views: [
       Self.section(String(localized: "Voice"), [
         Self.row(Self.label(String(localized: "Voice")), voice),
         Self.row(Self.label(String(localized: "Reading Speed")), speedControls),
       ]),
       keyRow,
     ])
+    header.orientation = .vertical
+    header.alignment = .leading
+    header.spacing = 12
+    for view in header.arrangedSubviews { view.widthAnchor.constraint(equalTo: header.widthAnchor).isActive = true }
+    return header
   }
 
   private func makeAgentsScreen() -> NSView {
     let shared = Self.section(nil, [
       Self.row(Self.label(String(localized: "Agent Summaries"), bold: true), summaries),
       Self.row(Self.label(String(localized: "Random Voice for Each Session")), sessionVoices),
+      Self.row(Self.label(String(localized: "Cross-review: Start and Results")), reviews),
     ])
-    let sections = SummaryAgent.allCases.compactMap { agent in
+    let sections = SummaryAgent.connected.compactMap { agent in
       agents[agent].map { controls in
         controls.voice.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
         return Self.section(nil, [Self.row(Self.label(agent.name, bold: true), controls.manage),

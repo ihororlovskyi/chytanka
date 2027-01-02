@@ -24,7 +24,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private let audio: @Sendable (String, CloudVoice, Bool) async throws -> Data
   private let startLimit: @Sendable () async throws -> Void
   /// Whether any audio of the current reading has started.
-  private var hasSounded = false
+  private(set) var hasSounded = false
   /// How many cloud sentences of the current reading were heard to the end.
   private(set) var finishedSentences = 0
   private let startPlayer: (AVAudioPlayer) -> Bool
@@ -41,6 +41,10 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private var currentUtterance: AVSpeechUtterance?
   private let speechIsSounding: (AVSpeechSynthesizer) -> Bool
   private let playerIsSounding: (AVAudioPlayer) -> Bool
+  private let quietLimit: @Sendable (Duration) async throws -> Void
+  private var quietTimer: Task<Void, Never>?
+  /// The word the synthesizer said it was starting.
+  private var spokenRange = NSRange(location: 0, length: 0)
   /// Resumed when the sentence the reading pipeline is playing ends or is stopped.
   private var playbackFinished: CheckedContinuation<Void, Error>?
   private(set) var completed = false
@@ -74,8 +78,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     resumeSpeech: @escaping (AVSpeechSynthesizer) -> Bool = { $0.continueSpeaking() },
     enqueue: @escaping (AVSpeechSynthesizer, AVSpeechUtterance) -> Void = { $0.speak($1) },
     speechIsSounding: @escaping (AVSpeechSynthesizer) -> Bool = { $0.isSpeaking },
-    playerIsSounding: @escaping (AVAudioPlayer) -> Bool = { $0.isPlaying }
+    playerIsSounding: @escaping (AVAudioPlayer) -> Bool = { $0.isPlaying },
+    quietLimit: @escaping @Sendable (Duration) async throws -> Void = {
+      try await Task.sleep(for: $0, clock: .suspending)
+    }
   ) {
+    self.quietLimit = quietLimit
     self.speechIsSounding = speechIsSounding
     self.playerIsSounding = playerIsSounding
     self.audio = audio
@@ -115,6 +123,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       // Before didStart the synthesizer may not yet accept a pause.
       if speechStarted && !pausedSpeech { releasePause() }
     }
+    watchSpeech()
     onActivityChange?()
   }
 
@@ -130,6 +139,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       return
     }
     releasePause()
+    watchSpeech()
     onActivityChange?()
   }
 
@@ -251,6 +261,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
       try await withCheckedThrowingContinuation { continuation in
         playbackFinished = continuation
         currentUtterance = utterance
+        hasSounded = true
         enqueue(synthesizer, utterance)
       }
     case .audio(let data):
@@ -308,6 +319,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     activeCloudVoice = nil
     currentUtterance = nil
     speechStarted = false
+    spokenRange = NSRange(location: 0, length: 0)
+    watchSpeech()
     synthesizer.stopSpeaking(at: .immediate)
     cloudPlayer?.stop()
     cloudPlayer = nil
@@ -345,6 +358,36 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     }
   }
 
+  /// macOS sometimes speaks the whole text and never reports the end, and `isSpeaking` stays true.
+  /// Each word restarts the wait. One word can sound for long: 40 digits took 21 s, so the limit
+  /// grows with the text that is left.
+  private func watchSpeech() {
+    quietTimer?.cancel()
+    quietTimer = nil
+    guard speechStarted, !isPaused, let utterance = currentUtterance else { return }
+    let length = utterance.speechString.utf16.count
+    let slowness = max(1, Double(AVSpeechUtteranceDefaultSpeechRate / utterance.rate))
+    let limit = Duration.seconds(Double(15 + length - spokenRange.location) * slowness)
+    quietTimer = Task { [weak self, quietLimit] in
+      do { try await quietLimit(limit) } catch { return }
+      guard let self, !Task.isCancelled, self.currentUtterance === utterance else { return }
+      log.error("Speech ended without a report")
+      // Otherwise the next sentence would queue up behind this one.
+      self.synthesizer.stopSpeaking(at: .immediate)
+      self.endUtterance(success: NSMaxRange(self.spokenRange) >= length)
+    }
+  }
+
+  nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString range: NSRange,
+                                     utterance: AVSpeechUtterance) {
+    Task { @MainActor [weak self, weak utterance] in
+      guard let self, let utterance, self.currentUtterance === utterance else { return }
+      // These calls can arrive out of order, also before didStart.
+      if NSMaxRange(range) > NSMaxRange(self.spokenRange) { self.spokenRange = range }
+      self.watchSpeech()
+    }
+  }
+
   nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
     Task { @MainActor [weak self, weak utterance] in
       guard let self, let utterance, self.currentUtterance === utterance else { return }
@@ -353,6 +396,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         self.pausedSpeech = self.pauseSpeech(self.synthesizer)
         if !self.pausedSpeech { self.releasePause(); self.onActivityChange?() }
       }
+      self.watchSpeech()
       self.onAudioStart?()
     }
   }
@@ -368,16 +412,22 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
   private nonisolated func finishUtterance(_ utterance: AVSpeechUtterance, success: Bool) {
     Task { @MainActor [weak self, weak utterance] in
       guard let self, let utterance, self.currentUtterance === utterance else { return }
-      self.pausedSpeech = false
-      self.speechStarted = false
-      if self.readingTask == nil {
-        self.releasePause()
-        self.completed = success
-      }
-      self.currentUtterance = nil
-      self.finishSentence(error: success ? nil : PlaybackFailure())
-      self.onActivityChange?()
+      self.endUtterance(success: success)
     }
+  }
+
+  private func endUtterance(success: Bool) {
+    pausedSpeech = false
+    speechStarted = false
+    spokenRange = NSRange(location: 0, length: 0)
+    if readingTask == nil {
+      releasePause()
+      completed = success
+    }
+    currentUtterance = nil
+    watchSpeech()
+    finishSentence(error: success ? nil : PlaybackFailure())
+    onActivityChange?()
   }
 
   nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {

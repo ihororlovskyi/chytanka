@@ -117,6 +117,7 @@ case "$COMMAND" in
     pkill -x chytanka 2>/dev/null || true
     rm -rf "$APP"
     defaults delete "$BUNDLE_ID" >/dev/null 2>&1 || true
+    rm -rf "$HOME/Library/Logs/Chytanka"
     tccutil reset Accessibility "$BUNDLE_ID" >/dev/null 2>&1 || true
     echo "Removed Chytanka."
     ;;
