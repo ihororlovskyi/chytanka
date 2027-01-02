@@ -4,6 +4,7 @@ import json
 import importlib.machinery
 import importlib.util
 import io
+import itertools
 from pathlib import Path
 import plistlib
 import shutil
@@ -345,9 +346,12 @@ class BlockedTest(unittest.TestCase):
   def blocked(self, button, running=False):
     script, vm, app = test_script(), mock.Mock(), mock.Mock()
     vm.run.return_value.text = "assessments enabled"
-    vm.element.side_effect = lambda _, role, name: running if role == "AXMenuBarItem" else name == button
-    vm.wait_for.side_effect = lambda _, body, *__: body()
-    app.running.return_value = running
+    # The process is there from the start, the warning only at the third look.
+    looks = itertools.count(1)
+    vm.element.side_effect = lambda _, role, name: (
+      running and not button if role == "AXMenuBarItem" else name == button and next(looks) > 2)
+    vm.wait_for.side_effect = lambda _, body, *__: next(filter(None, (body() for _ in range(5))))
+    app.running.side_effect = lambda: running or not vm.press.called
     with mock.patch.object(script.vmtest, "App"):
       return script.check_blocked(vm, app)
 
@@ -613,9 +617,11 @@ class GatekeeperTest(unittest.TestCase):
       vm, app = mock.Mock(), mock.Mock(path="/Applications/X.app")
       vm.run.return_value.text = "assessments enabled"
       vm.elements.return_value = [{"id": "cmdOpen:", "x": 0, "y": 0, "w": 1, "h": 1}]
-      # The process is there in both cases. The icon appears after the answer.
-      vm.element.side_effect = lambda _, role, __: (warned and not vm.press.called) if role == "AXButton" else not warned or vm.press.called
-      vm.wait_for.side_effect = lambda _, body, *__: body()
+      # The process is there from the start, the warning only at the third look. The icon appears after the answer.
+      app.running.return_value, looks = True, itertools.count(1)
+      vm.element.side_effect = lambda _, role, __: (
+        warned and not vm.press.called and next(looks) > 2 if role == "AXButton" else not warned or vm.press.called)
+      vm.wait_for.side_effect = lambda _, body, *__: next(filter(None, (body() for _ in range(5))))
       with mock.patch.object(vmtest.time, "sleep"):
         text = vmtest.open_past_gatekeeper(vm, app)
       self.assertEqual((vm.press.called, "warning" in text), (warned, warned))
