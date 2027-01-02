@@ -79,20 +79,21 @@ final class HolosVoicesTests: XCTestCase {
     paths.library = try library(["Мій v2", "Мій v1", "Twice", "Twice", "Speaker_2"])
     delegate.holos = HolosWorker(paths: paths)
     let window = delegate.settingsWindow
-    func checkVoices(_ popup: NSPopUpButton) throws {
+    func checkVoices(_ menu: NSMenu?) throws {
       func voices(_ group: String) -> [String]? {
-        popup.itemArray.first { $0.title.hasPrefix(group) }?.submenu?.items.map(\.title)
+        menu?.items.first { $0.title.hasPrefix(group) }?.submenu?.items.map(\.title)
       }
       XCTAssertEqual(voices("Holosy"), ["Мій v1", "Мій v2"])
       XCTAssertEqual(voices("HolosTTS"), ["Speaker_2", "Speaker_10"])
-      XCTAssertEqual(popup.menu?.leaves.contains { $0.title == "Twice" }, false)
+      XCTAssertEqual(menu?.leaves.contains { $0.title == "Twice" }, false)
     }
-    try checkVoices(window.voice)
-    XCTAssertNil(HolosVoice(identifier: window.voice.selectedItem?.title))
+    try checkVoices(delegate.openVoices)
+    XCTAssertNil(HolosVoice(identifier: delegate.defaultVoice))
+    XCTAssertTrue(window.voiceUnavailable.isHidden)
     XCTAssertNil(VoicePreference(in: defaults).identifier)
     for agent in SummaryAgent.connected {
       let popup = try XCTUnwrap(window.agents[agent]?.voice)
-      try checkVoices(popup)
+      try checkVoices(popup.menu)
       XCTAssertEqual(popup.titleOfSelectedItem, "Use Default Voice")
     }
     // The package is gone, and the chosen voice is not replaced by another one.
@@ -100,8 +101,10 @@ final class HolosVoicesTests: XCTestCase {
     paths = HolosPaths(runtime: "/none", model: "/none", script: "/none")
     delegate.holos = HolosWorker(paths: paths)
     delegate.refreshSettings(window)
-    XCTAssertEqual(window.voice.titleOfSelectedItem, "Selected voice unavailable")
-    XCTAssertFalse(window.voice.itemTitles.contains { $0.hasPrefix("Holos") })
+    XCTAssertFalse(window.voiceUnavailable.isHidden)
+    XCTAssertTrue(window.voicesPane.controls.values.allSatisfy { $0.star.state == .off }, "no other voice gets the star")
+    XCTAssertEqual(delegate.openVoices.items.first?.title, "Selected voice unavailable")
+    XCTAssertFalse(delegate.openVoices.items.contains { $0.title.hasPrefix("Holos") })
     do { _ = try await delegate.holos.audio("Тест.", voice: HolosVoice(name: "Speaker_2")); XCTFail() }
     catch { XCTAssertTrue(error.localizedDescription.contains("/none")) }
   }
@@ -128,11 +131,11 @@ final class HolosVoicesTests: XCTestCase {
     delegate.bindReadingButton(nil)
     let menu = delegate.statusMenu
     func press(_ title: String) { menu.performActionForItem(at: menu.indexOfItem(withTitle: title)) }
-    let popup = delegate.settingsWindow.voice
+    let stars = delegate.settingsWindow.voicesPane
     let voices = [paths.presetVoices[0], paths.presetVoices[1]] + paths.personalVoices.prefix(1)
     for voice in voices {
-      try XCTUnwrap(popup.menu).choose(voice.name)
-      XCTAssertEqual(popup.titleOfSelectedItem, voice.name)
+      try XCTUnwrap(stars.controls[voice.identifier]).star.performClick(nil)
+      XCTAssertEqual(delegate.defaultVoice, voice.identifier)
       XCTAssertEqual(VoicePreference(in: defaults).identifier, voice.identifier)
       let started = sounds
       press("Read Selection")
@@ -160,7 +163,7 @@ final class HolosVoicesTests: XCTestCase {
     try await wait(20) { sounds == next + 1 }
     speaker.stop()
     // Each agent can have its own preset, whatever the shared voice is.
-    try XCTUnwrap(popup.menu).choose(Speaker.title(of: XCTUnwrap(Speaker.ukrainianVoices().first)))
+    try delegate.openVoices.choose(Speaker.title(of: XCTUnwrap(Speaker.ukrainianVoices().first)))
     XCTAssertNil(HolosVoice(identifier: VoicePreference(in: defaults).identifier))
     for (agent, voice) in [(SummaryAgent.claude, voices[1]), (.codex, voices[0])] {
       let own = try XCTUnwrap(delegate.settingsWindow.agents[agent]?.voice)

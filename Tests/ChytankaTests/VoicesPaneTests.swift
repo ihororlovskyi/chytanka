@@ -75,10 +75,11 @@ final class VoicesPaneTests: XCTestCase {
     XCTAssertEqual(rig.pane.groups[2].voices.map(\.name), GeminiVoice.allCases.map(\.name))
     XCTAssertEqual(rig.pane.groups[0].voices.map(\.identifier), Speaker.ukrainianVoices().map(\.identifier))
     XCTAssertEqual(rig.pane.groups[1].voices.map(\.name), ["Marin", "Cedar", "Coral", "Sage", "Ash"])
-    try await rig.wait { rig.pane.groups[1].status == "Not configured" }
+    try await rig.wait { rig.pane.keyButtons["OpenAI"]?.title == "Add Key" }
     XCTAssertFalse(try rig.row(ash).include.isEnabled || rig.row(ash).play.isEnabled)
-    XCTAssertNotNil(rig.pane.setupButtons["OpenAI"])
-    XCTAssertEqual(rig.pane.allButtons["OpenAI"]?.title, "OpenAI - Not configured")
+    XCTAssertNil(rig.pane.accessButtons["OpenAI"], "no key, nothing to allow")
+    XCTAssertEqual(rig.pane.allButtons["OpenAI"]?.title, "OpenAI")
+    XCTAssertEqual(Set(rig.pane.keyButtons.keys), ["OpenAI", "Gemini"], "no key button for Apple and the voices of this Mac")
     XCTAssertEqual(rig.pane.allButtons["OpenAI"]?.isEnabled, false)
     window.show(.general)
     XCTAssertEqual(window.toolbar?.selectedItemIdentifier?.rawValue, "general")
@@ -108,10 +109,131 @@ final class VoicesPaneTests: XCTestCase {
     // Out of the pool a voice can still be chosen by hand.
     for voice in local { try rig.row(voice).include.performClick(nil) }
     XCTAssertEqual(rig.delegate.pooledVoices, [sage, ash])
-    XCTAssertTrue(local.allSatisfy { id in rig.delegate.settingsWindow.voice.menu!.leaves.contains { $0.title == Speaker.ukrainianVoices().first { $0.identifier == id }.map(Speaker.title) } })
+    XCTAssertTrue(try local.allSatisfy { try rig.row($0).star.isEnabled })
     rig.delegate.dropFromPool(.openAI)
     XCTAssertEqual(rig.delegate.pooledVoices, [])
     XCTAssertEqual(rig.requests.all, [], "choosing sends nothing")
+  }
+
+  @MainActor
+  func testTheStarChoosesTheDefaultVoiceApartFromThePoolAndTheSample() async throws {
+    let rig = Rig(key: .key("synthetic"))
+    defer { rig.close() }
+    let voices = Speaker.ukrainianVoices().map(\.identifier)
+    try XCTSkipIf(voices.count < 2, "Requires two Ukrainian system voices")
+    rig.delegate.settingsWindow.show(.voices)
+    func starred() -> [String] { rig.pane.controls.filter { $0.value.star.state == .on }.map(\.key) }
+    XCTAssertEqual(starred(), [voices[0]], "one star from the start")
+    let pool = rig.delegate.pooledVoices
+    XCTAssertNil(VoicePreference(in: rig.defaults).identifier)
+    try rig.row(voices[0]).star.performClick(nil)
+    XCTAssertEqual(VoicePreference(in: rig.defaults).identifier, voices[0], "a click keeps this voice also after a better one is installed")
+    try rig.row(voices[1]).star.performClick(nil)
+    XCTAssertEqual(starred(), [voices[1]])
+    XCTAssertEqual(VoicePreference(in: rig.defaults).identifier, voices[1])
+    try rig.row(voices[1]).star.performClick(nil)
+    XCTAssertEqual(starred(), [voices[1]], "a second click does not take the star away")
+    XCTAssertEqual(rig.delegate.pooledVoices, pool, "the star does not touch the pool")
+    XCTAssertEqual(rig.samples, [], "the star plays nothing")
+    try rig.row(voices[1]).include.performClick(nil)
+    XCTAssertEqual(rig.delegate.pooledVoices, pool.filter { $0 != voices[1] })
+    XCTAssertEqual(starred(), [voices[1]], "a voice out of the pool stays the default one")
+    try rig.row(voices[0]).play.performClick(nil)
+    XCTAssertEqual(rig.samples, [voices[0]])
+    XCTAssertEqual(starred(), [voices[1]], "a sample does not choose")
+    XCTAssertEqual(rig.requests.all, [])
+  }
+
+  @MainActor
+  func testADeclinedCloudStarGoesBack() async throws {
+    let rig = Rig(key: .key("synthetic"))
+    defer { rig.close() }
+    let before = try XCTUnwrap(rig.delegate.defaultVoice)
+    func click(_ answer: NSApplication.ModalResponse) throws {
+      let timer = Timer(timeInterval: 0.1, repeats: false) { _ in MainActor.assumeIsolated { NSApp.stopModal(withCode: answer) } }
+      RunLoop.main.add(timer, forMode: .modalPanel)
+      try rig.row(ash).star.performClick(nil)
+    }
+    try click(.alertFirstButtonReturn)
+    XCTAssertEqual(rig.delegate.defaultVoice, before)
+    XCTAssertEqual(try rig.row(ash).star.state, .off)
+    XCTAssertEqual(try rig.row(before).star.state, .on)
+    try click(.alertSecondButtonReturn)
+    XCTAssertEqual(rig.delegate.defaultVoice, ash)
+    XCTAssertEqual(try rig.row(ash).star.state, .on)
+    XCTAssertFalse(rig.delegate.pooledVoices.contains(ash))
+    // Without an answer ready a second question would hang here.
+    try rig.row(ash).star.performClick(nil)
+    XCTAssertEqual(rig.delegate.defaultVoice, ash)
+    XCTAssertEqual(rig.requests.all, [], "choosing sends nothing")
+  }
+
+  @MainActor
+  func testEverythingScrollsInOneViewThatFitsASmallScreen() async throws {
+    let rig = Rig(key: .key("synthetic"), gemini: .key("synthetic"))
+    defer { rig.close() }
+    VoicePreference(in: rig.defaults).select(GeminiVoice.fola.identifier, for: nil) { _ in true }
+    let window = rig.delegate.settingsWindow
+    window.show(.voices)
+    try await rig.wait { rig.delegate.geminiKeys.isReady }
+    let scroll = rig.pane.scroll
+    func isShown(_ view: NSView) -> Bool { scroll.contentView.bounds.contains(view.convert(view.bounds, to: scroll.documentView).insetBy(dx: 1, dy: 1)) }
+    window.layoutIfNeeded()
+    // 1024 × 768 without the menu bar and a Dock of 70 points.
+    XCTAssertLessThanOrEqual(window.frame.height, 768 - 25 - 70)
+    XCTAssertTrue(isShown(window.speed), "the tab opens at the top")
+    let last = try XCTUnwrap(rig.pane.groups.last(where: { !$0.voices.isEmpty })?.voices.last?.identifier)
+    // The category of the default voice is open, so its star can be seen.
+    XCTAssertFalse(try rig.row(GeminiVoice.fola.identifier).star.isHiddenOrHasHiddenAncestor)
+    try XCTUnwrap(rig.pane.foldButtons[try XCTUnwrap(GeminiVoice.categories.last).name]).performClick(nil)
+    window.layoutIfNeeded()
+    let play = try rig.row(last).play
+    play.scrollToVisible(play.bounds)
+    XCTAssertTrue(isShown(play), "the last voice is within reach")
+    XCTAssertFalse(isShown(window.speed), "the speed scrolls away with the rest")
+  }
+
+  @MainActor
+  func testLongNamesStayInTheirHalfOfTheRow() async throws {
+    let rig = Rig(key: .key("synthetic"))
+    defer { rig.close() }
+    rig.delegate.settingsWindow.show(.voices)
+    let name = String(repeating: "Дуже довга назва голосу ", count: 6)
+    rig.pane.show([VoiceGroup(title: "Apple", voices: ["1", "2", "3"].map { VoiceRow(identifier: $0, name: name) })], hint: "")
+    rig.delegate.settingsWindow.layoutIfNeeded()
+    XCTAssertEqual(rig.pane.scroll.documentView?.frame.width, 480)
+    func frame(_ view: NSView) -> NSRect { view.convert(view.bounds, to: rig.pane) }
+    let first = try rig.row("1"), second = try rig.row("2"), third = try rig.row("3")
+    XCTAssertEqual(frame(first.play).midY, frame(second.play).midY, accuracy: 1, "two voices in a row")
+    XCTAssertNotEqual(frame(first.play).midY, frame(third.play).midY)
+    XCTAssertEqual(frame(first.play).minX, frame(third.play).minX, accuracy: 1)
+    for row in [first, second, third] {
+      XCTAssertLessThanOrEqual(frame(row.include).maxX, frame(row.star).minX)
+      XCTAssertLessThanOrEqual(frame(row.star).maxX, frame(row.play).minX)
+      XCTAssertEqual(row.include.toolTip?.hasPrefix(name), true)
+    }
+    XCTAssertLessThan(frame(first.play).maxX, frame(second.include).minX)
+  }
+
+  @MainActor
+  func testOnlyTheUserAsksMacOSForTheKey() async throws {
+    let rig = Rig(key: .denied)
+    defer { rig.close() }
+    var asked: [String] = []
+    rig.pane.onAllow = { asked.append($0) }
+    rig.delegate.settingsWindow.show(.voices)
+    XCTAssertEqual(rig.pane.keyButtons["OpenAI"]?.isHidden, true, "no Edit before the key is read")
+    try await rig.wait { rig.pane.accessButtons["OpenAI"]?.title == "Access needs allow" }
+    XCTAssertEqual(rig.pane.keyButtons["OpenAI"]?.title, "Edit", "the key is there")
+    XCTAssertEqual(rig.pane.keyButtons["OpenAI"]?.isHidden, false)
+    XCTAssertEqual(asked, [])
+    try XCTUnwrap(rig.pane.accessButtons["OpenAI"]).performClick(nil)
+    XCTAssertEqual(asked, ["OpenAI"])
+    rig.delegate.keys.replace(with: "synthetic")
+    let allowed = try XCTUnwrap(rig.pane.accessButtons["OpenAI"])
+    XCTAssertEqual(allowed.title, "Access allowed")
+    allowed.performClick(nil)
+    XCTAssertEqual(asked, ["OpenAI"], "nothing more to allow")
   }
 
   @MainActor
@@ -148,7 +270,7 @@ final class VoicesPaneTests: XCTestCase {
     defer { rig.close() }
     rig.delegate.confirmCloudPool = { _ in rig.alerts += 1; return true }
     rig.delegate.settingsWindow.show(.voices)
-    try await rig.wait { rig.delegate.geminiKeys.isReady && rig.pane.groups[2].status == nil }
+    try await rig.wait { rig.delegate.geminiKeys.isReady && rig.pane.keyButtons["Gemini"]?.title == "Edit" }
     XCTAssertEqual(Set(rig.pane.foldButtons.keys), Set(GeminiVoice.categories.map(\.name)))
     let bodi = GeminiVoice.voice("Bodi").identifier
     XCTAssertTrue(try rig.row(bodi).include.isHiddenOrHasHiddenAncestor)
@@ -246,7 +368,7 @@ final class VoicesPaneTests: XCTestCase {
     XCTAssertNil(rig.delegate.sampleVoice)
     XCTAssertFalse(rig.delegate.feedback.isSpeaking)
     window.show(.voices)
-    try await rig.wait { rig.pane.setupButtons["OpenAI"]?.title == "Allow Access…" }
+    try await rig.wait { rig.pane.accessButtons["OpenAI"]?.title == "Access needs allow" }
   }
 
   @MainActor
@@ -257,8 +379,9 @@ final class VoicesPaneTests: XCTestCase {
     rig.delegate.confirmCloudPool = { asked.append($0); return true }
     let fola = GeminiVoice.fola.identifier
     rig.delegate.settingsWindow.show(.voices)
-    try await rig.wait { rig.delegate.keys.isReady && rig.pane.groups[2].status == "Not configured" }
-    XCTAssertNil(rig.pane.groups[1].status)
+    try await rig.wait { rig.delegate.keys.isReady && rig.pane.keyButtons["Gemini"]?.title == "Add Key" }
+    XCTAssertEqual(rig.pane.keyButtons["OpenAI"]?.title, "Edit")
+    XCTAssertEqual(rig.pane.accessButtons["OpenAI"]?.title, "Access allowed")
     XCTAssertTrue(try rig.row(ash).include.isEnabled)
     XCTAssertFalse(try rig.row(fola).include.isEnabled)
     try rig.row(ash).include.performClick(nil)

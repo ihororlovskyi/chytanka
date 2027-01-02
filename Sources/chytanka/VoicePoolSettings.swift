@@ -36,17 +36,17 @@ extension AppDelegate {
     }
     window.voicesPane.onInclude = { [weak self] in self?.setPooled($0, included: $1) }
     window.voicesPane.onPlay = { [weak self] in self?.toggleSample($0) }
-    window.voicesPane.onSetup = { [weak self] in
-      guard let provider = Self.provider(titled: $0) else { Self.showHolosFolder(); return }
-      if self?.keys(of: provider).access == .denied { self?.allowKey(of: provider) } else { self?.setKey(of: provider) }
-    }
+    window.voicesPane.onStar = { [weak self] in self?.selectDefaultVoice($0) }
+    window.voicesPane.onSetup = { _ in Self.showHolosFolder() }
+    window.voicesPane.onKey = { [weak self] in Self.provider(titled: $0).map { self?.setKey(of: $0) } }
+    window.voicesPane.onAllow = { [weak self] in Self.provider(titled: $0).map { self?.allowKey(of: $0) } }
   }
 
   func refreshVoicesPane(_ window: SettingsWindow) {
-    let pooled = Set(pooledVoices)
+    let pooled = Set(pooledVoices), chosen = defaultVoice
     func row(_ identifier: String, _ name: String, category: String? = nil, ready: Bool = true) -> VoiceRow {
       VoiceRow(identifier: identifier, name: name, category: category, included: pooled.contains(identifier),
-               isReady: ready, isPlaying: sampleVoice == identifier)
+               isReady: ready, isDefault: chosen == identifier, isPlaying: sampleVoice == identifier)
     }
     var groups = [VoiceGroup(title: "Apple", voices: Speaker.ukrainianVoices().map { row($0.identifier, Speaker.title(of: $0)) })]
     if groups[0].voices.isEmpty { groups[0].note = String(localized: "No Ukrainian voice installed") }
@@ -54,10 +54,8 @@ extension AppDelegate {
       let access = keys(of: provider).access
       groups.append(VoiceGroup(
         title: provider.name,
-        status: access == .missing ? String(localized: "Not configured")
-          : access == .denied ? String(localized: "Needs access to the key") : nil,
         note: String(format: String(localized: "A sample sends one fixed sentence to %@ and uses API credits."), provider.name),
-        setup: access == .denied ? String(localized: "Allow Access…") : Self.keyTitle(provider),
+        key: access,
         voices: provider.voices.map { row($0.identifier, $0.name, category: $0.category, ready: access != .missing) }))
     }
     var holosGroup = VoiceGroup(title: Self.holosTitle, voices: holos.paths.voices.map { row($0.identifier, $0.name) })

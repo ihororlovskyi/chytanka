@@ -32,9 +32,10 @@ After playback, the usual menu bar icon returns.
 on. While it is off, the icon is gray, nothing is read and the shortcuts do nothing.
 
 English words are transliterated into Ukrainian letters, so the Ukrainian
-voice reads them close to English pronunciation. Use **Settings… → Voices → Voice** to choose Lesya or, once downloaded, Lesya (Enhanced).
-**Voices** in the menu changes the same default voice without opening Settings. Both lists are sorted by provider:
-**Apple (TTS)**, the optional local voices, **OpenAI (AI)** and **Gemini (AI)**. Check marks lead to the chosen voice.
+voice reads them close to English pronunciation. In **Settings… → Voices** click the star of Lesya or, once
+downloaded, Lesya (Enhanced): the voice with the filled star is the default one.
+**Voices** in the menu changes the same default voice without opening Settings. Both are sorted by provider:
+Apple, the optional local voices, OpenAI and Gemini. Check marks in the menu lead to the chosen voice.
 Enable **Settings… → Launch at Login** to start Chytanka automatically.
 Under **Settings… → Voices → Reading Speed**, choose one pace, 75%, 100% or 125%, for Lesya and all OpenAI voices.
 It applies to the next selection. Chytanka adjusts playback speed locally
@@ -44,7 +45,7 @@ for all OpenAI voices.
 
 Chytanka uses a local Ukrainian voice by default. To try an OpenAI voice,
 create a project API key in your OpenAI Platform organization and save it
-under **Settings… → Voices → Voice → Set or Remove OpenAI API Key…**. In the same list, open **OpenAI (AI)** and choose **Marin**, **Cedar**,
+in **Settings… → Voices** with **Add Key** beside **OpenAI**. Then click the star of **Marin**, **Cedar**,
 **Coral**, **Sage** or **Ash**. All five use the same key, stored
 in the Mac's Keychain and kept private from the app's updater. Chytanka
 remembers your choice across launches.
@@ -56,14 +57,14 @@ dictionary. Realtime can misread or paraphrase; use a local voice for private
 text or whenever exact reading matters. OpenAI voices read sentence by
 sentence: playback starts as soon as the first sentence is ready, while the
 next ones are prepared. **Stop** cancels the request or
-playback. Select Lesya to switch back, or remove the key from the voice list.
+playback. Select Lesya to switch back, or remove the key with **Edit** beside **OpenAI**.
 
 ## Optional Gemini voices
 
 Chytanka offers 70 voices of Gemini 3.8 Flash-Lite TTS, sorted by the use cases of Google AI Studio: Tutor, Commercial
 Voiceover, Instructional, Podcast, Storyteller, Digital Assistant, Call Center, Concierge, Tech Support and Professional.
 They are under **Gemini (AI)** in the voice lists and in the same categories under **Settings… → Voices**.
-Create an API key in Google AI Studio and save it under **Settings… → Voices → Voice → Set or Remove Gemini API Key…**. It is stored in the Mac's Keychain, apart from the
+Create an API key in Google AI Studio and save it in **Settings… → Voices** with **Add Key** beside **Gemini**. It is stored in the Mac's Keychain, apart from the
 OpenAI key. Google does not list Ukrainian among the languages of this model, although it reads Ukrainian text, so
 listen to a sample first.
 
@@ -157,8 +158,8 @@ and put it before the usual font of the terminal. In the settings of VS Code:
 
 All three integrations use the default client configuration directories and
 `/usr/bin/python3`. The adapter takes up to 600 characters from
-`last_assistant_message` without opening a transcript. **Voice** sets the
-default for manual reading and all three agents. In **Settings… → Agents**, open
+`last_assistant_message` without opening a transcript. The star in
+**Settings… → Voices** sets the default for manual reading and all three agents. In **Settings… → Agents**, open
 **Claude Code · Voice**, **Codex CLI · Voice** or **Pi · Voice** to choose a different voice
 for just that agent. Choose **Use Default Voice** to follow future changes
 to the default. If an explicitly selected local voice becomes unavailable,
@@ -173,15 +174,15 @@ Disconnect and reconnect an agent connected before v0.0.12, so that it reports t
 session. Without that its voice becomes free only when other sessions need it.
 
 **Settings… → Voices** lists all voices by provider. Check a voice to include it in the random
-selection, or check the title of a provider or a category to include all its voices. Press the triangle at the right of a voice to hear it. At first only the Apple voices are checked. A voice of OpenAI or Gemini
+selection, or check the title of a provider or a category to include all its voices. The star beside it is a separate choice: the one default voice. Press the triangle to hear a voice. At first only the Apple voices are checked. A voice of OpenAI or Gemini
 joins when you check it and confirm that summaries may be sent to that provider, and it is picked only while its
 key can be used. A voice you uncheck can still be chosen by hand. When no checked voice is ready, each agent is
 read with its own voice. A sample of an OpenAI or Gemini voice sends one fixed sentence and uses API credits.
 
 A new build may need your permission to read the OpenAI key. Agent summaries
 never open the macOS password dialog: until you allow it, the local Ukrainian
-voice reads them, and **Settings** shows **Allow Access…**. The dialog appears
-only after that button or when you read a selection with an OpenAI voice. The
+voice reads them, and **Settings… → Voices** shows **Access needs allow** under
+**Edit**. The dialog appears only after a click on it, after **Allow Access…** or when you read a selection with an OpenAI voice. The
 local voice also reads a summary when OpenAI does not start within 15 seconds or
 the request fails. After a failure in the middle it reads only what was not heard yet.
 

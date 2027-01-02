@@ -42,7 +42,10 @@
 "OpenAI rejected the request. Check your API key, credits, and model access." = "OpenAI відхилив запит. Перевір ключ API, кредити й доступ до моделі.";
 "Could not reach OpenAI or finish reading. Try again or select a local voice." = "Не вдалося підключитися до OpenAI або завершити озвучення. Спробуй ще раз або вибери системний голос.";
 "OpenAI did not return complete audio." = "OpenAI не повернув повне аудіо.";
-"Set or Remove %@ API Key…" = "Додати або видалити ключ %@ API…";
+"Add Key" = "Додати ключ";
+"Edit" = "Змінити";
+"Access allowed" = "Доступ дозволено";
+"Access needs allow" = "Доступ треба дозволити";
 "Use %@" = "Використати %@";
 "%@ API Key" = "Ключ %@ API";
 "Paste a project API key. It is stored in this Mac’s Keychain. Use Remove Key to disconnect." = "Встав ключ API проєкту. Він зберігатиметься у В’язці ключів цього Mac. Щоб від’єднати сервіс, видали ключ.";
@@ -135,7 +138,7 @@
 "This version of HolosTTS does not fit Chytanka: %@. No other voice was used." = "Ця версія HolosTTS не підходить Читанці: %@. Інший голос не використано.";
 "Other users of this Mac can open the HolosTTS folder, so Chytanka does not start it. Make the folder private: %@." = "Теку HolosTTS можуть відкрити інші користувачі цього Mac, тому Читанка його не запускає. Закрийте теку для інших: %@.";
 "The local HolosTTS process stopped. No other voice was used." = "Локальний процес HolosTTS зупинився. Інший голос не використано.";
-"Needs access to the key" = "Потрібен доступ до ключа";
+"Default Voice" = "Типовий голос";
 "A sample sends one fixed sentence to %@ and uses API credits." = "Прослуховування надсилає одне незмінне речення до %@ й витрачає кредити API.";
 "Checked voices take part in Random Voice for Each Session, which is off. Turn it on in Agents." = "Позначені голоси беруть участь у випадковому виборі для сесій. Зараз його вимкнено. Увімкніть на вкладці «Агенти».";
 "No checked voice is ready, so each agent is read with its own voice." = "Жоден позначений голос не готовий, тому кожного агента читає його власний голос.";
