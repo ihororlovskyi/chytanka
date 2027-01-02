@@ -58,7 +58,7 @@ final class ReadingLogTests: XCTestCase {
 
   func testResumeCommands() throws {
     let session = try XCTUnwrap(AgentSession(id: "0a-1", folder: "/tmp/a b"))
-    XCTAssertEqual(SummaryAgent.allCases.map(session.resumeCommand),
+    XCTAssertEqual(SummaryAgent.connected.map(session.resumeCommand),
                    ["claude --resume 0a-1", "codex resume 0a-1", "pi --session 0a-1"].map { "cd '/tmp/a b' && " + $0 })
     // Only a plain id may become a part of a command. A strange folder is left out.
     for id in ["", "a b", "a;b", "$(a)", "-a", "a\n"] { XCTAssertNil(AgentSession(id: id, folder: nil), id) }

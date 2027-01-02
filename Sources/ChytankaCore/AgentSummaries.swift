@@ -3,9 +3,18 @@ import Foundation
 
 public enum SummaryAgent: UInt8, CaseIterable {
   case claude = 1, codex = 2, pi = 3
+  /// The start and the results of a review, which the script of a review skill reports. No agent connects for it.
+  case review = 4
 
-  public var name: String { switch self { case .claude: "Claude Code"; case .codex: "Codex CLI"; case .pi: "Pi" } }
-  public var argument: String { switch self { case .claude: "claude"; case .codex: "codex"; case .pi: "pi" } }
+  /// The agents with a connection and a voice of their own.
+  public static let connected: [SummaryAgent] = [.claude, .codex, .pi]
+
+  public var name: String {
+    switch self { case .claude: "Claude Code"; case .codex: "Codex CLI"; case .pi: "Pi"; case .review: "Cross-review" }
+  }
+  public var argument: String {
+    switch self { case .claude: "claude"; case .codex: "codex"; case .pi: "pi"; case .review: "review" }
+  }
 }
 
 /// One main-queue consumer serializes simultaneous Stop hooks with menu actions.

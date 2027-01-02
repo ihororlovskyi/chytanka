@@ -27,6 +27,8 @@
 - The sign `♆` of the **Chytanka Symbols** font is one cell wide, so selecting the text beside it in a terminal no longer hides a part of it. Install the font from the app again to get it.
 - In a selection the sign `♆` is read as «Читанка».
 - When macOS speaks the whole text but never reports the end, Chytanka now ends the reading by itself. Before, the icon kept showing a reading until you pressed **Stop**.
+- Only the sessions you start yourself are read aloud. Reviewers and other sessions that an agent or a program starts stay silent. Reconnect Pi once for this.
+- **Cross-review: Start and Results** is a new switch on the **Agents** tab for the spoken status of a review. It is off at first and no longer depends on the switch of **Codex CLI**.
 
 ### Українською
 
@@ -39,6 +41,8 @@
 - Знак `♆` у шрифті **Chytanka Symbols** має ширину однієї клітинки, тому виділення тексту поруч у терміналі більше не ховає його частину. Щоб отримати зміну, установіть шрифт із програми ще раз.
 - У виділеному тексті знак `♆` читається як «Читанка».
 - Коли macOS вимовляє весь текст, але не повідомляє про кінець, Читанка тепер завершує читання сама. Раніше піктограма показувала читання, доки ви не натиснете **Зупинити**.
+- Вголос читаються лише сесії, які запустили ви. Рецензенти й інші сесії, які запускає агент чи програма, мовчать. Для цього один раз підключіть Pi заново.
+- **Крос-рев’ю: початок і результати** - новий перемикач на вкладці **Агенти** для голосового статусу рев’ю. Спершу він вимкнений і більше не залежить від перемикача **Codex CLI**.
 
 ## v0.0.12
 

@@ -27,10 +27,13 @@ const extension = await import("data:text/javascript;base64," + Buffer.from(test
 const handlers = {};
 extension.default({ on: (name, callback) => { handlers[name] = callback; } });
 const ctx = { sessionManager: { getSessionId: () => "synthetic" } };
+// An agent may run this test.
+delete process.env.CLAUDECODE;
+delete process.env.CODEX_THREAD_ID;
 const answer = text => ({ role: "assistant", stopReason: "stop", timestamp: 42, content: [{ type: "text", text }] });
 const marked = answer(label + " Проміжне.");
-async function run(messages, aborted = false) {
-  await handlers.before_agent_start({ systemPrompt: "test" });
+async function run(messages, aborted = false, mode = "tui") {
+  await handlers.before_agent_start({ systemPrompt: "test" }, { ...ctx, mode });
   for (const message of messages) {
     handlers.agent_start();
     handlers.agent_end({ messages: [message] });
@@ -43,6 +46,13 @@ enabled = true;
 for (malformed of ["", "{", "{}"]) await run([marked]);
 malformed = undefined;
 await run([marked], true);
+// A session that a program or another agent started is not read.
+for (const mode of ["print", "json", "rpc"]) await run([marked], false, mode);
+for (const name of ["CLAUDECODE", "CODEX_THREAD_ID"]) {
+  process.env[name] = "1";
+  await run([marked]);
+  delete process.env[name];
+}
 await run([marked, answer("No summary")]);
 await run([{ ...marked, role: "toolResult" }]);
 await run([{ ...marked, stopReason: "error" }]);

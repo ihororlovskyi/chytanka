@@ -63,6 +63,14 @@ for number, text in json.load(sys.stdin):
                  input=json.dumps(event).encode(), check=True)
 '''
 
+# The status of a review, the way the script of the skill cross-review sends it: in the name of Codex, without a folder.
+REVIEW = '''import json, subprocess, sys
+event = {"hook_event_name": "Stop", "session_id": "cross-review:codex:/tmp", "turn_id": sys.argv[1], "prompt_id": sys.argv[1],
+         "last_assistant_message": "♆ Кодекс, рев'ю, раунд один. Зауважень немає."}
+subprocess.run(["/usr/bin/python3", "-I", "/Applications/Chytanka.app/Contents/Resources/agent-stop.py", "codex"],
+               input=json.dumps(event).encode(), check=True, stdout=subprocess.DEVNULL)
+'''
+
 
 class Chytanka:
   """The installed app as its user sees it."""
@@ -320,6 +328,27 @@ def check_queue(vm, app, sound):
   return "two summaries in order, " + heard(vm, "queue", read, SUMMARIES, [UNSPOKEN])
 
 
+def check_reviews(vm, app):
+  """The reviews have a switch of their own. It is off at first and leaves the sessions of the agents alone."""
+  script = vm.write("review.py", REVIEW)
+
+  def read(turn, sources):
+    since = app.mark()
+    vm.run(f"/usr/bin/python3 {script} {turn}")
+    app.send([SHORT])
+    app.wait_log(since, "claude end finished", 60)
+    events = [re.sub(r"summary \d+ ", "", line) for line in app.log(since) if line.startswith("summary")]
+    if events != [f"{source} {event}" for source in sources for event in ("start", "end finished")]:
+      raise Failed(f"events: {events}")
+  read("first", ["claude"])
+  app.set_switch("Agents", "AXCheckBox", "Cross-review: Start and Results", True)
+  vm.screenshot("reviews")
+  read("second", ["review", "claude"])
+  app.set_switch("Agents", "AXCheckBox", "Cross-review: Start and Results", False)
+  read("third", ["claude"])
+  return "silent at first, read while its switch is on, silent again; the summary of Claude Code is read each time"
+
+
 def check_pause(vm, app):
   since = app.mark()
   app.send([LONG])
@@ -424,6 +453,7 @@ def common_checks(report, vm, app, key, update_message, opened):
     check("speed", "reading speed", lambda: check_speed(vm, app))
   else:
     check("speed", "three reading speeds", lambda: check_speeds(vm, app), [f"{key}-queue"])
+    check("reviews", "start and results of a review", lambda: check_reviews(vm, app), [f"{key}-queue"])
   check("pause", "Escape pauses and resumes", lambda: check_pause(vm, app), [f"{key}-queue"])
   check("stop-menu", "Stop in the menu", lambda: check_stop(vm, app, lambda: app.menu("Stop")), [f"{key}-queue"])
   check("stop-key", "Control-Escape stops", lambda: check_stop(
