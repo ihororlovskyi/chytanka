@@ -8,6 +8,7 @@
 - A star before the play button marks the default voice and replaces the **Voice** list. It does not depend on the checkbox, which only adds a voice to the random selection.
 - **Add Key** or **Edit** stands beside **OpenAI** and **Gemini**, and under it whether macOS lets Chytanka read the key. **Access needs allow** opens the request of macOS.
 - Only the sessions you start yourself are read aloud. Reviewers and other sessions that an agent or a program starts stay silent. Reconnect Pi once for this.
+- **Cross-review: Start and Results** is a new switch on the **Agents** tab for the spoken status of a review. It is off at first and no longer depends on the switch of **Codex CLI**.
 
 ### Українською
 
@@ -15,6 +16,7 @@
 - Зірочка перед кнопкою прослуховування позначає типовий голос і замінює список **Голос**. Вона не залежить від позначки, яка лише додає голос у випадковий вибір.
 - Біля **OpenAI** і **Gemini** є кнопка **Додати ключ** або **Змінити**, а під нею видно, чи дозволяє macOS Читанці читати ключ. **Доступ треба дозволити** відкриває запит macOS.
 - Вголос читаються лише сесії, які запустили ви. Рецензенти й інші сесії, які запускає агент чи програма, мовчать. Для цього один раз підключіть Pi заново.
+- **Крос-рев’ю: початок і результати** - новий перемикач на вкладці **Агенти** для голосового статусу рев’ю. Спершу він вимкнений і більше не залежить від перемикача **Codex CLI**.
 
 ## v0.0.13
 

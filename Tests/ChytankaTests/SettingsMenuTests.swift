@@ -292,6 +292,29 @@ final class SettingsMenuTests: XCTestCase {
     claude.read.performClick(nil)
     XCTAssertFalse(delegate.summaries[.claude])
     XCTAssertTrue(delegate.summaries.isEnabled)
+    // The reviews are off at first. Switching them off stops only their own status.
+    XCTAssertTrue(window.reviews.window === window && window.reviews.state == .off)
+    func review(_ state: NSControl.StateValue) {
+      window.reviews.state = state
+      _ = window.reviews.sendAction(window.reviews.action, to: window.reviews.target)
+    }
+    func wait(for text: String) async throws {
+      let limit = ContinuousClock.now + .seconds(3)
+      while queued.last != text, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(5)) }
+      XCTAssertEqual(queued.last, text)
+    }
+    delegate.readSummary(.review, "Вимкнене рев’ю.")
+    review(.on)
+    delegate.summaries[.claude] = true
+    delegate.readSummary(.review, "Початок рев’ю.")
+    delegate.readSummary(.claude, "П’ятий.")
+    try await wait(for: "Початок рев’ю.")
+    XCTAssertFalse(queued.contains("Вимкнене рев’ю."))
+    review(.off)
+    XCTAssertFalse(delegate.summaries[.review])
+    XCTAssertTrue(delegate.summaries[.claude])
+    try await wait(for: "П’ятий.")
+    speaker.stop()
     window.show(.general)
     XCTAssertNil(claude.voice.window)
   }

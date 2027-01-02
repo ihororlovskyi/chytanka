@@ -24,6 +24,7 @@ class App:
     "queue of agent summaries": ("candidate-queue", "selection-queue"),
     "pause and stop of a summary": ("candidate-pause", "candidate-stop-menu", "candidate-stop-key"),
     "reading speed": ("candidate-speed",),
+    "start and results of a review": ("candidate-reviews",),
     "Enabled switch": ("candidate-enabled",),
     "reading log without the text": ("candidate-log",),
     "Check for Updates": ("candidate-updates",),

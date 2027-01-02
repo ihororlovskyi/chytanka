@@ -12,11 +12,13 @@ public struct AgentSession: Equatable {
     self.folder = folder.flatMap { $0.hasPrefix("/") && $0.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil ? $0 : nil }
   }
 
-  public func resumeCommand(for agent: SummaryAgent) -> String {
-    let resume = switch agent {
-    case .claude: "claude --resume \(id)"
-    case .codex: "codex resume \(id)"
-    case .pi: "pi --session \(id)"
+  public func resumeCommand(for agent: SummaryAgent) -> String? {
+    let resume: String
+    switch agent {
+    case .claude: resume = "claude --resume \(id)"
+    case .codex: resume = "codex resume \(id)"
+    case .pi: resume = "pi --session \(id)"
+    case .review: return nil
     }
     return folder.map { "cd '" + $0.replacingOccurrences(of: "'", with: "'\\''") + "' && " + resume } ?? resume
   }

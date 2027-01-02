@@ -207,6 +207,9 @@ your own reading alone. Turning off one agent removes only its summaries.
 
 Only the sessions you start yourself are read. A session that another agent or a program starts, such as a reviewer
 run with `claude -p`, `codex exec` or `pi -p`, stays silent. Reconnect Pi after the update to v0.0.14 for this.
+A review skill can also report the start and the results of a review. To hear them, turn on
+**Settings… → Agents → Cross-review: Start and Results**. It is off at first and changes nothing for your own sessions.
+
 The app ignores events while closed, disabled or missing a voice. Within 60
 seconds it ignores a repeated delivery of the same reply.
 
