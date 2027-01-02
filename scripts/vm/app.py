@@ -25,6 +25,7 @@ class App:
     "pause and stop of a summary": ("candidate-pause", "candidate-stop-menu", "candidate-stop-key"),
     "reading speed": ("candidate-speed",),
     "start and results of a review": ("candidate-reviews",),
+    "silence of sessions that a program started": ("candidate-foreign",),
     "Enabled switch": ("candidate-enabled",),
     "reading log without the text": ("candidate-log",),
     "Check for Updates": ("candidate-updates",),
