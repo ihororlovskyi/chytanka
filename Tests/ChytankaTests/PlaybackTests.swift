@@ -239,7 +239,7 @@ extension PlaybackTests {
     let speaker = Speaker(pauseSpeech: { _ in true }, resumeSpeech: { _ in true }, enqueue: { pending = ($0, $1) },
                           quietLimit: { try await quiet.wait($0) })
     let digits = String(repeating: "7", count: 60)
-    speaker.speak("Код " + digits, voiceIdentifier: nil, speed: .slower)
+    speaker.speak("Код " + digits, voiceIdentifier: nil, speed: .slow)
     let next = try XCTUnwrap(pending)
     speaker.speechSynthesizer(next.0, didStart: next.1)
     try await wait { quiet.asked.count == 1 }

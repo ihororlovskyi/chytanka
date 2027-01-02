@@ -36,7 +36,7 @@ voice reads them close to English pronunciation. Use **Settings… → Voices �
 **Voices** in the menu changes the same default voice without opening Settings. Both lists are sorted by provider:
 **Apple (TTS)**, the optional local voices, **OpenAI (AI)** and **Gemini (AI)**. Check marks lead to the chosen voice.
 Enable **Settings… → Launch at Login** to start Chytanka automatically.
-Under **Settings… → Voices → Reading Speed**, choose one pace for Lesya and all OpenAI voices.
+Under **Settings… → Voices → Reading Speed**, choose one pace, 75%, 100% or 125%, for Lesya and all OpenAI voices.
 It applies to the next selection. Chytanka adjusts playback speed locally
 for all OpenAI voices.
 

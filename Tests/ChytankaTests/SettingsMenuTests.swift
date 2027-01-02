@@ -136,7 +136,7 @@ final class SettingsMenuTests: XCTestCase {
   func testMainScreenControlsAndPersistence() async throws {
     _ = NSApplication.shared
     let defaults = try makeDefaults()
-    ReadingSpeed.fast.save(in: defaults)
+    defaults.set(130, forKey: "chytanka.speed")
     let translation = TranslationPreference(in: defaults)
     translation.isEnabled = true
     let delegate = AppDelegate(settingsDefaults: defaults)
@@ -144,8 +144,8 @@ final class SettingsMenuTests: XCTestCase {
     XCTAssertEqual(window.title, "Chytanka Settings")
     XCTAssertTrue(window.canBecomeKey && !window.isReleasedWhenClosed)
     XCTAssertEqual(window.selectedSpeed, .fast)
-    XCTAssertEqual(window.speedValue.stringValue, "115%")
-    XCTAssertEqual(window.speed.numberOfTickMarks, 5)
+    XCTAssertEqual(window.speedValue.stringValue, "125%")
+    XCTAssertEqual(window.speed.numberOfTickMarks, 3)
     XCTAssertTrue(window.speed.allowsTickMarkValuesOnly)
     XCTAssertEqual(window.translation.state, .on)
     for (page, controls) in [(.general, [window.enabled, window.translation, window.login]), (.voices, [window.voice, window.speed])]
@@ -163,7 +163,7 @@ final class SettingsMenuTests: XCTestCase {
     XCTAssertFalse(translation.isEnabled)
     let reopened = AppDelegate(settingsDefaults: defaults).settingsWindow
     XCTAssertEqual(reopened.translation.state, .off)
-    XCTAssertEqual(reopened.selectedSpeed, .faster)
+    XCTAssertEqual(reopened.selectedSpeed, .fast)
   }
 
   @MainActor
