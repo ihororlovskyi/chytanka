@@ -36,6 +36,8 @@ class App:
            "summaries of real agents", "an installation on a Mac that never had the app")
   # Settings that the app writes by itself: another app of the VM may not count that as a change.
   own_settings = ()
+  # Whether macOS has a question for a person only when a new build replaces one that was used.
+  asks_after_update = False
   PERMISSIONS = ("Accessibility",)
   ALLOWED = "the app logs accessibility trusted: true"
 

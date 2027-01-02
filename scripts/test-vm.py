@@ -190,8 +190,9 @@ def check_blocked(vm, app):
 
 
 def check_permission_request(vm, app, since):
+  if app.wait_log(since, "launched, accessibility trusted").endswith("true"):
+    raise Skipped("macOS allows this signature since an earlier `prepare`, so it asks nothing")
   vm.wait_element(PERMISSION, "AXButton", "Open System Settings")
-  app.wait_log(since, "accessibility trusted: false")
   vm.screenshot("permission-request")
   dismiss_permission(vm)
   return "macOS asks for Accessibility, the app knows that it has none"
@@ -364,7 +365,7 @@ def check_persistence(vm, app):
 def common_checks(report, vm, app, key, update_message, opened):
   def check(name, title, body, needs=()):
     report.check(f"{key}-{name}", f"{key}: {title}", body, (opened, *needs))
-  check("hot-key", "Control-Escape without the permission", lambda: check_hot_key_without_permission(vm, app))
+  check("hot-key", "Control-Escape without the permission", lambda: check_hot_key_without_permission(vm, app), [f"{key}-permission"])
   check("voice", "voice and its sample", lambda: check_voice(vm, app, "sample" if key == "stable" else None))
   # The stable version starts at the normal speed. The candidate keeps the changed one, its sound is checked later.
   check("queue", "queue of agent summaries", lambda: check_queue(vm, app, key == "stable"))
@@ -394,18 +395,20 @@ def upgrade(vm, app, archive, version):
     if count != 1:
       raise Failed(f"{count} lines of {field} in the cask")
   vm.run(f"cat > {cask}", stdin=text.encode())
-  running = app.running()
   brew = vm.background(f"HOMEBREW_NO_AUTO_UPDATE=1 brew upgrade --cask {CASK}")
   try:
-    # brew opens the app again and waits until the user answers Gatekeeper.
-    if running:
-      vm.press(GATEKEEPER, "AXButton", "OK", 120)
+    # brew opens the app again and waits until the user answers Gatekeeper. A build that macOS knows from an earlier job has no warning.
+    button = vm.wait_for("the warning or the end of brew", lambda: next(
+      (name for name in ("OK", "Cancel") if vm.element(GATEKEEPER, "AXButton", name)), brew.poll() is not None and "none"), 120)
+    if button != "none":
+      vm.press(GATEKEEPER, "AXButton", button)
     output = brew.communicate(timeout=180)[0].decode()
   finally:
     brew.kill()
   if brew.returncode:
     raise Failed("brew upgrade: " + output[-1500:])
-  return "brew upgrade" + (", which waits at the Gatekeeper warning until the user closes it" if running else "")
+  vmtest.App(vm).quit()
+  return "brew upgrade" + (", which waits at the Gatekeeper warning until the user closes it" if button != "none" else "")
 
 
 def place(vm, app, archive, updated):
@@ -693,6 +696,7 @@ def run(args, output, work):
     app = Chytanka(vm)
     report.on_failure = lambda: "\n".join(app.log())
     facts["SIP in the guest"] = vm.run("csrutil status").text.split(": ")[-1]
+    vmtest.keep(vm, vmtest.App(vm), archive)
     vmtest.previous(report, vm, vmtest.App(vm))
 
     report.check("stable-install", "stable: install with Homebrew", lambda: vmtest.install_release(vm, vmtest.App(vm)), ["previous"])
@@ -702,7 +706,8 @@ def run(args, output, work):
     since = app.mark()
     report.check("stable-open", "stable: first open through Finder", lambda: vmtest.open_past_gatekeeper(vm, vmtest.App(vm)), ["stable-install"])
     report.check("stable-permission", "stable: request for Accessibility", lambda: check_permission_request(vm, app, since), ["stable-open"])
-    common_checks(report, vm, app, "stable", "Chytanka is up to date.", "stable-permission")
+    dismiss_permission(vm)
+    common_checks(report, vm, app, "stable", "Chytanka is up to date.", "stable-open")
     report.check("stable-restart", "stable: settings and Launch at Login after a restart",
                  lambda: check_persistence(vm, app), ["stable-queue", "stable-speed"])
 
@@ -724,14 +729,15 @@ def run(args, output, work):
     report.check("candidate-open", "candidate: first open through Finder", lambda: vmtest.open_past_gatekeeper(vm, vmtest.App(vm)), ["candidate-install"])
     report.check("candidate-permission", "candidate: request for Accessibility",
                  lambda: check_permission_request(vm, app, since), ["candidate-open"])
-    if report.result("candidate-permission") == "passed":
+    dismiss_permission(vm)
+    if report.result("candidate-open") == "passed":
       # A new ad-hoc signature is another app for macOS, so this can change without a fault of the candidate.
       app.settings("General")
       login = vm.element(BUNDLE, "AXCheckBox", "Launch at Login")
       facts["Launch at Login after the update"] = "on" if login and login["value"] == "1" else "off"
     newer = facts.get("stable version") != "v" + version
     common_checks(report, vm, app, "candidate", "This version is newer than the latest stable release." if newer else
-                  "Chytanka is up to date.", "candidate-permission")
+                  "Chytanka is up to date.", "candidate-open")
     report.check("uninstall", "candidate: uninstall with Homebrew", lambda: uninstall(vm, app), ["candidate-install"])
     report.check("installer", "install.sh: install, update, uninstall", lambda: check_installer(vm, app, args.previous), ["uninstall"])
     selection_checks(args, report, vm, app, info, archive, signed)
