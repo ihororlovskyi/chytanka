@@ -1,42 +1,39 @@
 #!/usr/bin/env python3
-"""Tests a released Chytanka and a candidate in a disposable macOS VM, away from the Mac you work on.
+"""Tests a released Chytanka and a candidate in the macOS VM apps-shared, away from the Mac you work on.
 
   scripts/test-vm.py                      the released version, then the current commit as an update to it
   scripts/test-vm.py --candidate FILE     the same with a built Chytanka.app or its ZIP
   scripts/test-vm.py identity             once: a certificate that signs test copies for the VM and nothing else
   scripts/test-vm.py prepare --candidate REF
-                                          once: a VM where you allow Accessibility for that certificate
+                                          once: you allow Accessibility in the VM for that certificate
 
-Needs Tart and a stopped VM sonoma-base. Results go to build/vm/<time>. Exit code: 0 everything
-passed, 1 a check failed, 2 nothing was started, 3 nothing failed but some checks could not run.
+The earlier version in the VM goes first, and the candidate stays there. Needs Tart and `scripts/vm-test.sh setup`. Results go to
+build/vm/<time>-functional. Exit code: 0 everything passed, 1 a check failed, 2 nothing was started, 3 nothing failed but some
+checks could not run.
 """
 import argparse
-import contextlib
 import json
 import os
 from pathlib import Path
 import plistlib
 import re
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vm"))
+import shared  # noqa: E402
 import signing  # noqa: E402
 import vmtest  # noqa: E402
-from auth import ask_person  # noqa: E402
 from sound import heard  # noqa: E402
-from tartvm import Failed, NotApplicable, Refused, Report, Skipped, VM, check_host, fingerprint, machines, tart  # noqa: E402
+from tartvm import Failed, NotApplicable, Refused, Skipped  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = "/Applications/Chytanka.app"
 BUNDLE = "com.ihororlovskyi.chytanka"
 CASK = "ihororlovskyi/tap/chytanka"
-READY = "chytanka-ready"
 GATEKEEPER = "com.apple.coreservices.uiagent"
 PERMISSION = "com.apple.accessibility.universalAccessAuthWarn"
 ESCAPE, KEY_A = 53, 0
@@ -149,19 +146,6 @@ def dismiss_permission(vm):
     vm.press(PERMISSION, "AXButton", "Deny")
 
 
-def open_past_gatekeeper(vm, app):
-  """The documented way of a user: Open in the context menu of Finder, then Open in the warning."""
-  vm.run(f"open -R {APP}")
-  vm.wait_element("com.apple.finder", "AXImage", "Chytanka")
-  time.sleep(1.5)
-  vm.ui("right-click", "com.apple.finder", "AXImage", "Chytanka")
-  item = vm.wait_for("Open in the context menu", lambda: next(
-    (item for item in vm.elements("com.apple.finder") if item.get("id") == "cmdOpen:" and item["w"] > 0), None))
-  vm.ui("click", item["x"] + item["w"] // 2, item["y"] + item["h"] // 2)
-  vm.press(GATEKEEPER, "AXButton", "Open")
-  vm.wait_for("the app runs", app.running)
-
-
 # Checks of one installed version
 
 
@@ -186,13 +170,20 @@ def check_signature(vm):
 
 def check_blocked(vm, app):
   if vm.run("spctl --status").text != "assessments enabled":
-    raise Failed("Gatekeeper is off in the template")
+    raise Failed("Gatekeeper is off in the VM")
   opening = vm.background(f"open {APP}")
   try:
-    vm.press(GATEKEEPER, "AXButton", "OK", 30)
+    button = vm.wait_for("the warning or the app", lambda: next(
+      (name for name in ("OK", "Cancel") if vm.element(GATEKEEPER, "AXButton", name)), app.running() and "none"), 30)
+    if button != "none":
+      vm.press(GATEKEEPER, "AXButton", button)
     opening.communicate(timeout=30)
   finally:
     opening.kill()
+  if button != "OK":
+    vmtest.App(vm).quit()
+    dismiss_permission(vm)
+    raise NotApplicable("macOS remembers that this build was opened in the VM before, so it does not stop it")
   if app.running():
     raise Failed("The app started although Gatekeeper showed its warning")
   return "a plain open is stopped with a warning"
@@ -390,12 +381,6 @@ def common_checks(report, vm, app, key, update_message, opened):
 # The whole life of an installation
 
 
-def install_stable(vm):
-  vm.run(f"brew tap ihororlovskyi/tap && brew trust --cask {CASK}", timeout=180)
-  vm.run(f"brew install --cask {CASK}", timeout=600)
-  return "brew tap, trust, install --cask"
-
-
 def upgrade(vm, app, archive, version):
   """The real brew upgrade: only the version, the sum and the address of the cask point at the candidate."""
   path = vm.put(archive, f"Chytanka-v{version}.zip")
@@ -471,20 +456,24 @@ def check_installer(vm, app, tag):
   return f"{old} -> {new}, then removed"
 
 
-# Reading a selection, only in a clone of the VM where the owner allowed Accessibility
+# Reading a selection, only with the permission a person gave to the test certificate in this VM
 
 
-def check_trusted(vm, app, archive, info):
-  old = app.info()
-  app.quit()
-  path = vm.put(archive, "candidate.zip")
-  vm.run(f"rm -rf {APP} && ditto -x -k {path} /Applications")
-  new = app.info()
-  if new != info:
+def allowed(vm):
+  """Whether macOS has the permission for builds signed with the test certificate. Only reads its list."""
+  question = f"select hex(csreq) from access where service = 'kTCCServiceAccessibility' and client = '{BUNDLE}' and auth_value = 2"
+  rows = vm.run(f"sudo -n sqlite3 -readonly '/Library/Application Support/com.apple.TCC/TCC.db' \"{question}\"").text
+  return signing.fingerprint().upper() in rows
+
+
+def check_trusted(vm, app, info):
+  if app.info() != info:
     raise Failed("the candidate was not installed")
-  if new == old:
-    return launch_trusted(vm, app) + ": the very build a person allowed, so no update was tested"
-  return launch_trusted(vm, app) + f": build {old['CFBundleVersion']} ({old['AppCommit']}) replaced by {new['CFBundleVersion']} ({new['AppCommit']})"
+  if not allowed(vm):
+    raise Skipped("macOS has no Accessibility for the test certificate in this VM, and only a person may give it. "
+                  "Once: scripts/test-vm.py prepare")
+  vmtest.App(vm).quit()
+  return launch_trusted(vm, app)
 
 
 def launch_trusted(vm, app):
@@ -611,16 +600,14 @@ def check_no_selection(vm, app):
 
 def check_trust_after_restart(vm, app):
   vm.reboot()
-  if app.running():
-    app.quit()
+  vmtest.App(vm).quit()
   return launch_trusted(vm, app) + ", " + check_selection(vm, app, "selection-restart")
 
 
-def selection_checks(args, output, report, work, info):
-  vm = VM(READY, clone_name("selection"), output)
-  app = Chytanka(vm)
+def selection_checks(args, report, vm, app, info, archive, signed):
+  """Needs the candidate signed for the test. It is the one that stays in the VM."""
   bodies = [
-    ("trusted", "Accessibility in a clone of the prepared VM", lambda: check_trusted(vm, app, test_copy(work), info)),
+    ("trusted", "Accessibility for the test certificate", lambda: check_trusted(vm, app, info)),
     ("voice", "voice and its sample by sound", lambda: check_voice(vm, app, "selection-sample")),
     ("text", "reading a selection in TextEdit", lambda: check_selection(vm, app)),
     ("copy", "the selection is copied and cleared", lambda: check_after_selection(vm, app)),
@@ -630,48 +617,26 @@ def selection_checks(args, output, report, work, info):
     ("none", "Control-Escape without a selection", lambda: check_no_selection(vm, app)),
     ("restart", "Accessibility and reading after a restart", lambda: check_trust_after_restart(vm, app)),
   ]
-
-  reason = original = None
+  reason = None if signed else "left out by --clean" if args.clean else "no test certificate. Once: scripts/test-vm.py identity, then prepare"
 
   def check(body):
     if reason:
       raise Skipped(reason)
     return body()
 
-  try:
-    try:
-      if args.clean:
-        raise Skipped("left out by --clean")
-      if READY not in machines() or not signing.exists():
-        raise Skipped(f"no {READY}: macOS asks for the password of an administrator to allow Accessibility. "
-                      "Once: scripts/test-vm.py identity, then prepare")
-      check_host(READY)
-      original = fingerprint(READY)
-      vm.start()
-      report.vm, report.on_failure = vm, lambda: "\n".join(app.log())
-    except Skipped as skipped:
-      reason = str(skipped)
-    except (Refused, Failed, subprocess.SubprocessError, OSError) as error:
-      # The checks in the clean VM are done, and their results have to stay.
-      reason = f"no clone of {READY}: {error}"
-    for name, title, body in bodies:
-      report.check("selection-" + name, "candidate: " + title, lambda: check(body),
-                   {"trusted": (), "copy": ["selection-text"]}.get(name, ["selection-trusted"]))
-  finally:
-    report.vm = None
-    vm.tidy()
-  if original is None:
-    return
-  report.facts["selection clone deleted"] = not vm.created
-  report.facts[READY + " unchanged"] = fingerprint(READY) == original
-  report.facts["test certificate sha1"] = signing.fingerprint()
+  report.check("candidate-again", "candidate: installed again", lambda: put_back(vm, signed or archive), ["previous"])
+  for name, title, body in bodies:
+    report.check("selection-" + name, "candidate: " + title, lambda: check(body),
+                 ["candidate-again"] if name == "trusted" else ["selection-text"] if name == "copy" else ["selection-trusted"])
+
+
+def put_back(vm, archive):
+  text = vmtest.put_back(vm, vmtest.App(vm), archive)
+  dismiss_permission(vm)
+  return text
 
 
 # Commands
-
-
-def clone_name(kind):
-  return f"chytanka-test-{kind}-{time.strftime('%y%m%d-%H%M%S')}"
 
 
 def build_candidate(source, work):
@@ -701,7 +666,10 @@ def test_copy(work):
   """The same candidate signed for the VM. It never leaves the folder of this run on the host."""
   app = work / "signed/Chytanka.app"
   subprocess.run(["ditto", str(work / "unpacked/Chytanka.app"), str(app)], check=True)
-  signing.sign(app, BUNDLE)
+  try:
+    signing.sign(app, BUNDLE)
+  except signing.SigningError as reason:
+    raise Refused(str(reason))
   archive = work / "signed.zip"
   subprocess.run(["ditto", "--norsrc", "-c", "-k", "--keepParent", str(app), str(archive)], check=True)
   return archive
@@ -713,28 +681,26 @@ def full_commit(short):
 
 
 def run(args, output, work):
-  host = check_host(args.template)
-  original = fingerprint(args.template)
   archive, info = build_candidate(args.candidate, work)
+  signed = test_copy(work) if not args.clean and signing.exists() else None
   version = info["CFBundleShortVersionString"]
   harness = subprocess.check_output(["git", "-C", str(ROOT), "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"]).decode().strip()
-  facts = {"test script commit": harness, "started": time.strftime("%Y-%m-%d %H:%M:%S %z"), "host": json.dumps(host),
-           "load of the host": " ".join(f"{value:.0f}" for value in os.getloadavg()), "candidate archive sha256": subprocess.check_output(["shasum", "-a", "256", str(archive)]).decode().split()[0]}
-  report = Report(output, facts)
-  vm = VM(args.template, clone_name("release"), output)
-  app = Chytanka(vm)
-  try:
-    vm.start()
-    report.vm, report.on_failure = vm, lambda: "\n".join(app.log())
-    facts["macOS"] = vm.run("sw_vers -productVersion; sw_vers -buildVersion").text.replace("\n", " ")
+  facts = {"test script commit": harness, "load of the host": " ".join(f"{value:.0f}" for value in os.getloadavg()),
+           "candidate archive sha256": subprocess.check_output(["shasum", "-a", "256", str(archive)]).decode().split()[0]}
+  if signed:
+    facts["test certificate sha1"] = signing.fingerprint()
+  with shared.session(args.wait, output, facts) as (vm, report):
+    app = Chytanka(vm)
+    report.on_failure = lambda: "\n".join(app.log())
     facts["SIP in the guest"] = vm.run("csrutil status").text.split(": ")[-1]
+    vmtest.previous(report, vm, vmtest.App(vm))
 
-    report.check("stable-install", "stable: install with Homebrew", lambda: install_stable(vm))
+    report.check("stable-install", "stable: install with Homebrew", lambda: vmtest.install_release(vm, vmtest.App(vm)), ["previous"])
     report.check("stable-version", "stable: version and commit", lambda: check_version(vm, app, facts, "stable"), ["stable-install"])
     report.check("stable-signature", "stable: signature", lambda: check_signature(vm), ["stable-install"])
     report.check("stable-gatekeeper", "stable: Gatekeeper stops the first open", lambda: check_blocked(vm, app), ["stable-install"])
     since = app.mark()
-    report.check("stable-open", "stable: first open through Finder", lambda: open_past_gatekeeper(vm, app), ["stable-gatekeeper"])
+    report.check("stable-open", "stable: first open through Finder", lambda: vmtest.open_past_gatekeeper(vm, vmtest.App(vm)), ["stable-install"])
     report.check("stable-permission", "stable: request for Accessibility", lambda: check_permission_request(vm, app, since), ["stable-open"])
     common_checks(report, vm, app, "stable", "Chytanka is up to date.", "stable-permission")
     report.check("stable-restart", "stable: settings and Launch at Login after a restart",
@@ -755,7 +721,7 @@ def run(args, output, work):
                  ["candidate-update", "stable-restart"])
     dismiss_permission(vm)
     since = app.mark()
-    report.check("candidate-open", "candidate: first open through Finder", lambda: open_past_gatekeeper(vm, app), ["candidate-install"])
+    report.check("candidate-open", "candidate: first open through Finder", lambda: vmtest.open_past_gatekeeper(vm, vmtest.App(vm)), ["candidate-install"])
     report.check("candidate-permission", "candidate: request for Accessibility",
                  lambda: check_permission_request(vm, app, since), ["candidate-open"])
     if report.result("candidate-permission") == "passed":
@@ -768,82 +734,35 @@ def run(args, output, work):
                   "Chytanka is up to date.", "candidate-permission")
     report.check("uninstall", "candidate: uninstall with Homebrew", lambda: uninstall(vm, app), ["candidate-install"])
     report.check("installer", "install.sh: install, update, uninstall", lambda: check_installer(vm, app, args.previous), ["uninstall"])
-  finally:
-    report.vm = None
-    vm.tidy()
-  selection_checks(args, output, report, work, info)
+    selection_checks(args, report, vm, app, info, archive, signed)
   facts["finished"] = time.strftime("%Y-%m-%d %H:%M:%S %z")
-  facts["template unchanged"] = fingerprint(args.template) == original
-  facts["test clones deleted"] = not vm.created and facts.pop("selection clone deleted", True)
   report.save()
   counts = report.counts()
   print(", ".join(f"{count} {name}" for name, count in counts.items()) + f"\n{output}/report.md")
-  if counts["failed"] or not facts["template unchanged"] or not facts["test clones deleted"] or facts.get(READY + " unchanged") is False:
+  if counts["failed"]:
     return 1
-  if report.untested():
-    print("NOT TESTED: " + ", ".join(report.untested()))
+  untested = report.untested() + vmtest.missing(report, ("others-before", "previous", "stays", "others"))
+  if untested:
+    print("NOT TESTED: " + ", ".join(untested))
     return 3
   return 0
 
 
 def prepare(args, output, work):
-  """Keeps a VM where a person allowed Accessibility for the certificate. The password is only ever typed by them."""
-  if READY in machines():
-    raise Refused(f"{READY} exists. Delete it yourself to make a new one: tart delete {READY}")
-  check_host(args.template)
+  """A person allows Accessibility for the certificate, and macOS keeps that in the VM. The password is only ever typed by them."""
   build_candidate(args.candidate, work)
-  archive = test_copy(work)
-  vm = VM(args.template, READY, output, window=True)
-  app = Chytanka(vm)
-  allowed = False
-  try:
-    vm.start()
-    path = vm.put(archive, "candidate.zip")
-    vm.run(f"ditto -x -k {path} /Applications && open {APP}")
-    vm.wait_element(PERMISSION, "AXButton", "Open System Settings")
-    ask_person(vm, "Chytanka", "Accessibility")
-    app.quit()
-    since = app.mark()
-    vm.run(f"open {APP}")
-    if not app.wait_log(since, "launched, accessibility trusted").endswith("true"):
-      raise Skipped("the person did not allow Accessibility")
-    allowed = True
-    vm.screenshot("allowed")
-    app.quit()
-    vm.shut_down()
-    vm.keep(READY)
-    print(f"{READY} is ready.")
-    return 0
-  except Skipped as reason:
-    print(f"NOT READY: {reason}", file=sys.stderr)
-    return 3
-  finally:
-    # Once a person has allowed the app the VM is worth keeping, whatever fails after it. It must not keep a place, though.
-    if not allowed:
-      vm.destroy()
-    elif vm.created:
-      # Whatever goes wrong here, a VM that may still run is named.
-      try:
-        if not vm.stopped():
-          vm.shut_down()
-        vm.keep(READY)
-      except Exception:
-        with contextlib.suppress(Exception):
-          tart("stop", vm.name, "--timeout", "20", timeout=90)
-        state = "unknown"
-        with contextlib.suppress(Exception):
-          state = machines().get(vm.name, {}).get("State", "unknown")
-        if state != "stopped":
-          print(f"{vm.name} was not stopped, its state is {state}. Stop it: tart stop {vm.name}", file=sys.stderr)
-        print(f"The person allowed the app in {vm.name}. Use it: tart rename {vm.name} {READY}", file=sys.stderr)
+  args.candidate = str(test_copy(work))
+  folder = work / "prepare"
+  folder.mkdir()
+  return vmtest.prepare(args, output, folder)
 
 
 def main():
   parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   parser.add_argument("command", nargs="?", choices=["run", "identity", "prepare"], default="run")
   parser.add_argument("--candidate", default="HEAD", help="a commit, a Chytanka.app or its ZIP")
-  parser.add_argument("--template", default="sonoma-base", help="the clean VM, only ever cloned")
-  parser.add_argument("--clean", action="store_true", help=f"without {READY} and the test certificate, so without selections")
+  parser.add_argument("--wait", type=float, default=0, metavar="MINUTES", help="wait for the turn, and while another VM runs")
+  parser.add_argument("--clean", action="store_true", help="without the test certificate, so without selections")
   parser.add_argument("--previous", default="0.0.11", help="an older release from which install.sh updates")
   args = parser.parse_args()
   if args.command == "identity":
@@ -854,17 +773,7 @@ def main():
       print(f"Not created: {reason}", file=sys.stderr)
       return 2
   signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-  output = ROOT / "build/vm" / time.strftime("%Y%m%d-%H%M%S")
-  output.mkdir(parents=True)
-  work = Path(tempfile.mkdtemp(prefix="chytanka-vm."))
-  try:
-    return (prepare if args.command == "prepare" else run)(args, output, work)
-  except (Refused, signing.SigningError) as reason:
-    print(f"Not started: {reason}", file=sys.stderr)
-    return 2
-  finally:
-    shutil.rmtree(work, ignore_errors=True)
-    shutil.rmtree(output / ".tools", ignore_errors=True)
+  return vmtest.job(*((prepare, args) if args.command == "prepare" else (run, args, "functional")))
 
 
 if __name__ == "__main__":

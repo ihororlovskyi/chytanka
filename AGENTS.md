@@ -5,18 +5,18 @@ the app is in `Sources/chytanka`, the logic without a user interface in `Sources
 
 ## Work and checks
 
-1. Before a commit run what CI runs: `python3 scripts/vm/test_vmtest.py`, `swift test` and
+1. Before a commit run what CI runs: `python3 scripts/vm/test_vmtest.py`, `python3 scripts/vm/test_shared.py`, `swift test` and
    `plutil -lint Resources/Info.plist Resources/uk.lproj/Localizable.strings`.
 1. To try a change, run `scripts/build-app.sh` and ask the user to quit the installed Chytanka before
    you open `build/Chytanka.app`: two running copies both answer Control-Escape. Both share one
    Accessibility grant, so do not reset it with `tccutil` unless the user asks.
 1. A release candidate passes `scripts/test-vm.py` before it is installed or released: `scripts/build-app.sh --rc N`
-   runs it in disposable VMs. Exit code 0 is the only pass; name the checks after `NOT TESTED` in the report. It is no
+   runs it in the VM `apps-shared`. Exit code 0 is the only pass; name the checks after `NOT TESTED` in the report. It is no
    verdict about a release: name `Lifecycle` and `Functional` of `scripts/vm-test.sh` too, with the functions that have
    no check. The rules for the test certificate are in `scripts/vm/README.md`.
 1. `README.md` and `README.uk.md` say the same in two languages: change both.
 1. The version is in `package.json` and twice in `Resources/Info.plist`: change all three together.
-1. Test the app in a disposable macOS VM, on your own and from this repository alone:
+1. Test the app in the macOS VM `apps-shared`, on your own and from this repository alone:
    1. `scripts/vm-test.sh doctor` says what is missing. It checks that `.env/.env` exists, that Git ignores it and
       that `TART_USERNAME` and `TART_USER_PASSWORD` are set, without showing a value. `scripts/vm/README.md` says
       how to make the file on a new Mac. When both are set, never ask the user for them again.
@@ -30,9 +30,12 @@ the app is in `Sources/chytanka`, the logic without a user interface in `Sources
       macOS for it, also not in a VM: without the answer the result is `INCOMPLETE`.
    1. When macOS wants a person, do not get around it: report that one blocker. Never use an account or a password
       of the Mac itself, never print a value of `.env/.env` and never commit the file.
-   1. macOS allows two running VMs: never stop or change one you did not start.
-1. The runner has tests of its own, which need no VM and run in CI: `python3 scripts/vm/test_vmtest.py`. A new
-   function of the app needs its check in `scripts/test-vm.py` and its line in `scripts/vm/app.py`.
+   1. Other apps live in that VM too. A job removes the earlier version of this app, tests the new one and leaves it there:
+      change nothing else in the VM, never delete it and make no copy of it for a test.
+   1. One job and one VM at a time: wait with `--wait MINUTES`, and never stop or change a VM you did not start.
+1. The runner has tests of its own, which need no VM and run in CI: `python3 scripts/vm/test_vmtest.py` and
+   `python3 scripts/vm/test_shared.py`. A new function of the app needs its check in `scripts/test-vm.py` and its line in
+   `scripts/vm/app.py`.
 
 ## Git and replies
 
