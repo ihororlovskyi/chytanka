@@ -627,7 +627,8 @@ def selection_checks(args, report, vm, app, info, archive, signed):
       raise Skipped(reason)
     return body()
 
-  report.check("candidate-again", "candidate: installed again", lambda: put_back(vm, signed or archive), ["previous"])
+  vmtest.keep(report, vm, vmtest.App(vm), signed or archive)
+  report.check("candidate-again", "candidate: installed again", lambda: put_back(vm, signed or archive), vmtest.ground())
   for name, title, body in bodies:
     report.check("selection-" + name, "candidate: " + title, lambda: check(body),
                  ["candidate-again"] if name == "trusted" else ["selection-text"] if name == "copy" else ["selection-trusted"])
@@ -696,7 +697,7 @@ def run(args, output, work):
     app = Chytanka(vm)
     report.on_failure = lambda: "\n".join(app.log())
     facts["SIP in the guest"] = vm.run("csrutil status").text.split(": ")[-1]
-    vmtest.keep(vm, vmtest.App(vm), archive)
+    vmtest.keep(report, vm, vmtest.App(vm), archive)
     vmtest.previous(report, vm, vmtest.App(vm))
 
     report.check("stable-install", "stable: install with Homebrew", lambda: vmtest.install_release(vm, vmtest.App(vm)), ["previous"])

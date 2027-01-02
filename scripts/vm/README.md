@@ -143,7 +143,8 @@ Check 1-3 on a real Mac before a release.
 
 1. A job changes only Chytanka. Before and after it the code, settings, files in Application Support, permissions,
    start at login and process of the other apps are compared, and a difference is a `FAIL`. The report names what
-   changed and shows no value. After the window of `open` nobody compares them, so `open` ends with `INCOMPLETE`.
+   changed and shows no value. After the window of `open` is closed the VM starts once more without one, and they are
+   compared again.
 2. The tested version stays until the next job of Chytanka, which removes it first. A job that failed or took too long
    puts it back. One that you stop leaves what was there at that moment. `status` names the versions in the VM and the
    apps whose last job did not end.
@@ -156,7 +157,7 @@ Check 1-3 on a real Mac before a release.
    else: nothing is touched, and the job does not start.
 6. An installation on a Mac that never had the app is not tested here. Every verdict lists it as `APART`.
 7. An older copy of these scripts put a saved copy in place of the VM. After the first job of this version it refuses
-   to start: update that checkout. One that waits in the queue at that moment goes first.
+   to start: update that checkout.
 
 ## Rules
 
