@@ -44,7 +44,7 @@ def send(client, data, target):
 
 
 def source(mode):
-  return {"codex": 2, "pi": 3}.get(mode, 1)
+  return {"codex": 2, "pi": 3, "review": 4}.get(mode, 1)
 
 
 def enabled(mode):
@@ -118,6 +118,12 @@ def runs_codex_exec():
   except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
     pass
   return False
+
+
+def is_review(event, mode):
+  """True for a status that a review script sends in the name of an agent: the start, the result, what was accepted.
+  A hook of Claude Code and Codex always names the folder. The extension of Pi does not, but it never sends prompt_id."""
+  return "prompt_id" in event if mode == "pi" else not isinstance(event.get("cwd"), str)
 
 
 def by_user(mode):
@@ -269,10 +275,13 @@ def deliver(event, mode):
     # Claude Code has no turn id. Its prompt_id keeps equal replies to two prompts apart. A
     # version too old to send one still treats an equal reply within a minute as a repeat.
     turn = str(event.get("prompt_id") or "") + "\0" + reply
-  # A hook of Claude Code and Codex always names the folder. A script that only borrows the voice does not.
-  if mode != "pi" and not isinstance(event.get("cwd"), str) or not by_user(mode):
+  review = is_review(event, mode)
+  if not review and not by_user(mode):
     return
   body = paragraph_text(reply, mode)
+  if review:
+    # A switch of its own in the app, so the sessions of that agent stay as they are.
+    mode = "review"
   text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", body)
   text = re.sub(r"https?://\S+|`[^`]*`", "", text)
   text = " ".join(text.translate(str.maketrans("", "", "*_#>|" + MARK)).split())[:600]
@@ -287,7 +296,8 @@ def deliver(event, mode):
   body = text.encode()[:2015].decode(errors="ignore").encode()
   with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
     client.setblocking(False)
-    send(client, identity(event, mode, key), str(endpoint()))
+    if not review:
+      send(client, identity(event, mode, key), str(endpoint()))
     send(client, key + body, str(endpoint()))
 
 

@@ -241,7 +241,7 @@ final class VoicesPaneTests: XCTestCase {
     let rig = Rig(key: .missing)
     defer { rig.close() }
     let window = rig.delegate.settingsWindow
-    let manage = try SummaryAgent.allCases.map { try XCTUnwrap(window.agents[$0]).manage }
+    let manage = try SummaryAgent.connected.map { try XCTUnwrap(window.agents[$0]).manage }
     let fields = try CloudProvider.allCases.map { try rig.key($0).field }
     for page in SettingsWindow.Page.allCases {
       window.show(page)

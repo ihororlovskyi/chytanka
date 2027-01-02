@@ -29,6 +29,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate, NSTextFieldDelegate {
   let translation = SettingsWindow.checkbox(String(localized: "Translate English Selections"))
   let summaries = NSSwitch()
   let sessionVoices = SettingsWindow.checkbox(String(localized: "Random Voice for Each Session"))
+  let reviews = SettingsWindow.checkbox(String(localized: "Cross-review: Start and Results"))
   let agents: [SummaryAgent: AgentControls]
   let keys: [CloudProvider: KeyControls]
   let keysNote = NSTextField(wrappingLabelWithString: "")
@@ -56,7 +57,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate, NSTextFieldDelegate {
   private static let controlWidth: CGFloat = 215
 
   init() {
-    agents = Dictionary(uniqueKeysWithValues: SummaryAgent.allCases.map { agent in
+    agents = Dictionary(uniqueKeysWithValues: SummaryAgent.connected.map { agent in
       let read = NSButton(checkboxWithTitle: String(localized: "Read Summaries"), target: nil, action: nil)
       let voice = NSPopUpButton(frame: .zero, pullsDown: false)
       let manage = NSButton(title: String(localized: "Manage Connection…"), target: nil, action: nil)
@@ -282,8 +283,9 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate, NSTextFieldDelegate {
     let shared = Self.section(nil, [
       Self.row(Self.label(String(localized: "Agent Summaries"), bold: true), summaries),
       Self.row(Self.label(String(localized: "Random Voice for Each Session")), sessionVoices),
+      Self.row(Self.label(String(localized: "Cross-review: Start and Results")), reviews),
     ])
-    let sections = SummaryAgent.allCases.compactMap { agent in
+    let sections = SummaryAgent.connected.compactMap { agent in
       agents[agent].map { controls in
         controls.voice.widthAnchor.constraint(equalToConstant: Self.controlWidth).isActive = true
         return Self.section(agent.name, [Self.row(controls.read, controls.voice)])
@@ -304,7 +306,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate, NSTextFieldDelegate {
         return Self.row(name, controls.field)
       }
     }
-    let connections = SummaryAgent.allCases.compactMap { agent in
+    let connections = SummaryAgent.connected.compactMap { agent in
       agents[agent].map { Self.row(Self.label(agent.name), $0.manage) }
     }
     return Self.screen([

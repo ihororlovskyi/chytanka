@@ -37,7 +37,7 @@ downloaded, Lesya (Enhanced): the voice with the filled star is the default one.
 **Voices** in the menu changes the same default voice without opening Settings. Both are sorted by provider:
 Apple, the optional local voices, OpenAI and Gemini. Check marks in the menu lead to the chosen voice.
 Enable **Settings… → Launch at Login** to start Chytanka automatically.
-Under **Settings… → Voices → Reading Speed**, choose one pace for Lesya and all OpenAI voices.
+Under **Settings… → Voices → Reading Speed**, choose one pace, 75%, 100% or 125%, for Lesya and all OpenAI voices.
 It applies to the next selection. Chytanka adjusts playback speed locally
 for all OpenAI voices.
 
@@ -207,6 +207,9 @@ your own reading alone. Turning off one agent removes only its summaries.
 
 Only the sessions you start yourself are read. A session that another agent or a program starts, such as a reviewer
 run with `claude -p`, `codex exec` or `pi -p`, stays silent. Reconnect Pi after the update to v0.0.14 for this.
+A review skill can also report the start and the results of a review. To hear them, turn on
+**Settings… → Agents → Cross-review: Start and Results**. It is off at first and changes nothing for your own sessions.
+
 The app ignores events while closed, disabled or missing a voice. Within 60
 seconds it ignores a repeated delivery of the same reply.
 
@@ -283,6 +286,8 @@ swift test
 node scripts/test-pi-events.mjs   # Node 24
 python3 scripts/test-pi.py       # Pi CLI, isolated local model
 ./scripts/build-app.sh   # prints the path to build/Chytanka.app
+./scripts/vm-test.sh run         # Tart: install, update and remove the app in a clean macOS VM
+./scripts/vm-test.sh functional  # Tart: use the app there, see scripts/vm/README.md
 open build/Chytanka.app
 ```
 

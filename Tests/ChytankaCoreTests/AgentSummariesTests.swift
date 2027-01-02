@@ -219,7 +219,12 @@ final class AgentSummariesTests: XCTestCase {
     summaries.isEnabled = true
     for agent in SummaryAgent.allCases { summaries[agent] = true }
     var read: [String] = []
-    try summaries.listen(home: home) { _, text, _, _ in read.append(text) }
+    var sources: [SummaryAgent] = [], known: [AgentSession?] = []
+    try summaries.listen(home: home) { agent, text, _, session in
+      read.append(text)
+      sources.append(agent)
+      known.append(session)
+    }
     let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/agent-stop.py")
     /// The hook as an agent starts it. Returns its output.
@@ -273,9 +278,29 @@ final class AgentSummariesTests: XCTestCase {
       XCTAssertEqual(read, isRead ? ["\(number)"] : [], "reply \(number)")
       read = []
     }
-    // A script that borrows the voice for its own status names no folder.
-    _ = try await hook("codex", ["hook_event_name": "Stop", "session_id": "review", "turn_id": "t", "last_assistant_message": "♆ Статус"], [:])
-    XCTAssertEqual(read, [])
+    // The statuses of a review script, as voice_status.py of the skill cross-review sends them: no folder, both ids of the turn.
+    // Their switch and the switches of the agents do not touch each other.
+    for (number, mode) in ["codex", "claude-summary", "pi"].enumerated() {
+      for reviews in [false, true] {
+        summaries[.review] = reviews
+        for agent in SummaryAgent.connected { summaries[agent] = !reviews }
+        (read, sources, known) = ([], [], [])
+        let turn = "review \(number) \(reviews)"
+        _ = try await hook(mode, ["hook_event_name": "Stop", "session_id": "cross-review:codex:/tmp/repo", "turn_id": turn, "prompt_id": turn,
+                                  "last_assistant_message": "♆ Статус"], [:])
+        XCTAssertEqual(read, reviews ? ["Статус"] : [], turn)
+        XCTAssertEqual(sources, reviews ? [.review] : [], turn)
+        XCTAssertEqual(known, reviews ? [nil] : [], turn)
+        (read, sources) = ([], [])
+        var session = ["hook_event_name": "Stop", "session_id": "user", "turn_id": turn, "last_assistant_message": "♆ Сесія"]
+        if mode != "pi" {
+          session["cwd"] = home.path
+          session["prompt_id"] = turn
+        }
+        _ = try await hook(mode, session, [:])
+        XCTAssertEqual(read, reviews ? [] : ["Сесія"], turn)
+      }
+    }
   }
 
   /// Two summaries of one session from different folders can mix their datagrams on the way.
