@@ -28,7 +28,7 @@ import shared  # noqa: E402
 import signing  # noqa: E402
 import vmtest  # noqa: E402
 from sound import heard  # noqa: E402
-from tartvm import Failed, NotApplicable, Refused, Skipped  # noqa: E402
+from tartvm import GUEST_DIR, Failed, NotApplicable, Refused, Skipped  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = "/Applications/Chytanka.app"
@@ -446,17 +446,24 @@ def uninstall(vm, app):
 
 
 def check_installer(vm, app, tag):
-  """The other documented way: install.sh with the release before the latest one, update, uninstall."""
-  script = vm.put(ROOT / "install.sh", "install.sh")
-  vm.run(f"sh {script} install {tag}", timeout=180)
+  """The other documented way: install.sh with the release before the latest one, update, uninstall. It asks macOS to forget
+  Accessibility. Here that is only noted: a person gave it to the candidates in this VM, and it has to last for the next job."""
+  script, asked = vm.put(ROOT / "install.sh", "install.sh"), f"{GUEST_DIR}/forget/asked"
+  vm.run(f"rm -rf {GUEST_DIR}/forget && mkdir -p {GUEST_DIR}/forget")
+  tool = vm.write("forget/tccutil", f'#!/bin/sh\necho "$@" >> {asked}\n')
+  vm.run(f"chmod +x {tool}")
+  installer = f"PATH={GUEST_DIR}/forget:$PATH sh {script}"
+  vm.run(f"{installer} install {tag}", timeout=180)
   old = app.info()["CFBundleShortVersionString"]
-  vm.run(f"sh {script} update", timeout=180)
+  vm.run(f"{installer} update", timeout=180)
   new = app.info()["CFBundleShortVersionString"]
   vm.wait_for("the updated app runs", app.running)
-  vm.run(f"sh {script} uninstall")
+  vm.run(f"rm -f {asked}; {installer} uninstall")
+  if vm.run(f"cat {asked}", check=False).text != f"reset Accessibility {BUNDLE}":
+    raise Failed("the uninstall does not ask macOS to forget Accessibility")
   if old == new or app.running() or vm.run(f"test -e {APP}", check=False).returncode == 0:
     raise Failed(f"{old} -> {new}, or the app is still there")
-  return f"{old} -> {new}, then removed"
+  return f"{old} -> {new}, then removed. That macOS forgets Accessibility was asked for, not done"
 
 
 # Reading a selection, only with the permission a person gave to the test certificate in this VM
