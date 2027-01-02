@@ -6,13 +6,15 @@
 
 - **Voices** in **Settings** scrolls as a whole, together with **Reading Speed**, and shows two voices in a row.
 - A star before the play button marks the default voice and replaces the **Voice** list. It does not depend on the checkbox, which only adds a voice to the random selection.
-- **Add Key** or **Edit** stands beside **OpenAI** and **Gemini**, and under it whether macOS lets Chytanka read the key. **Access needs allow** opens the request of macOS.
+- **API** is a new tab of **Settings** with the keys of **OpenAI** and **Gemini** and the connections of the agents, which moved there from **Voices** and **Agents**. A key is pasted into its field right on the tab, and under the name of each provider it says whether macOS lets Chytanka read the key. **Access needs allow** opens the request of macOS.
+- Command-V works in the field of a key.
 
 ### Українською
 
 - **Голоси** в **Налаштуваннях** прокручуються цілком, разом зі **Швидкістю читання**, і показують два голоси в рядку.
 - Зірочка перед кнопкою прослуховування позначає типовий голос і замінює список **Голос**. Вона не залежить від позначки, яка лише додає голос у випадковий вибір.
-- Біля **OpenAI** і **Gemini** є кнопка **Додати ключ** або **Змінити**, а під нею видно, чи дозволяє macOS Читанці читати ключ. **Доступ треба дозволити** відкриває запит macOS.
+- **API** - нова вкладка **Налаштувань** із ключами **OpenAI** та **Gemini** і підключеннями агентів, які переїхали туди з **Голосів** та **Агентів**. Ключ вставляють у поле просто на вкладці, а під назвою провайдера видно, чи дозволяє macOS Читанці його читати. **Доступ треба дозволити** відкриває запит macOS.
+- У полі ключа працює Command-V.
 
 ## v0.0.13
 

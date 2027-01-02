@@ -44,8 +44,8 @@ for all OpenAI voices.
 ## Optional OpenAI voices
 
 Chytanka uses a local Ukrainian voice by default. To try an OpenAI voice,
-create a project API key in your OpenAI Platform organization and save it
-in **Settings… → Voices** with **Add Key** beside **OpenAI**. Then click the star of **Marin**, **Cedar**,
+create a project API key in your OpenAI Platform organization, paste it
+into the field **OpenAI** in **Settings… → API** and click **Save**. Then open **Voices** and click the star of **Marin**, **Cedar**,
 **Coral**, **Sage** or **Ash**. All five use the same key, stored
 in the Mac's Keychain and kept private from the app's updater. Chytanka
 remembers your choice across launches.
@@ -57,14 +57,14 @@ dictionary. Realtime can misread or paraphrase; use a local voice for private
 text or whenever exact reading matters. OpenAI voices read sentence by
 sentence: playback starts as soon as the first sentence is ready, while the
 next ones are prepared. **Stop** cancels the request or
-playback. Select Lesya to switch back, or remove the key with **Edit** beside **OpenAI**.
+playback. Select Lesya to switch back, or remove the key with **Remove Key → OpenAI** in **Settings… → API**.
 
 ## Optional Gemini voices
 
 Chytanka offers 70 voices of Gemini 3.8 Flash-Lite TTS, sorted by the use cases of Google AI Studio: Tutor, Commercial
 Voiceover, Instructional, Podcast, Storyteller, Digital Assistant, Call Center, Concierge, Tech Support and Professional.
 They are under **Gemini (AI)** in the voice lists and in the same categories under **Settings… → Voices**.
-Create an API key in Google AI Studio and save it in **Settings… → Voices** with **Add Key** beside **Gemini**. It is stored in the Mac's Keychain, apart from the
+Create an API key in Google AI Studio, paste it into the field **Gemini** in **Settings… → API** and click **Save**. It is stored in the Mac's Keychain, apart from the
 OpenAI key. Google does not list Ukrainian among the languages of this model, although it reads Ukrainian text, so
 listen to a sample first.
 
@@ -101,9 +101,9 @@ sent for translation; with the setting off, nothing is sent for translation.
 
 ## Agent summaries
 
-Turn on **Settings… → Agents → Agent Summaries** and choose **Manage Connection…** for Claude Code,
+Turn on **Settings… → Agents → Agent Summaries**, open **API** and choose **Manage Connection…** for Claude Code,
 Codex CLI or Pi. Review the proposed file and commands.
-Choose **Connect**, then enable reading for that agent. All three switches start
+Choose **Connect**, then enable reading for that agent in **Agents**. All three switches start
 off. Connecting and disconnecting work in the app without editing JSON.
 
 - **Claude Code** uses `~/.claude/settings.json`. Connect keeps the standard
@@ -181,8 +181,8 @@ read with its own voice. A sample of an OpenAI or Gemini voice sends one fixed s
 
 A new build may need your permission to read the OpenAI key. Agent summaries
 never open the macOS password dialog: until you allow it, the local Ukrainian
-voice reads them, and **Settings… → Voices** shows **Access needs allow** under
-**Edit**. The dialog appears only after a click on it, after **Allow Access…** or when you read a selection with an OpenAI voice. The
+voice reads them, and **Settings… → API** shows **Access needs allow** under
+**OpenAI**. The dialog appears only after a click on it or when you read a selection with an OpenAI voice. The
 local voice also reads a summary when OpenAI does not start within 15 seconds or
 the request fails. After a failure in the middle it reads only what was not heard yet.
 
@@ -215,7 +215,7 @@ The app ignores events while closed, disabled or missing a voice. Within 60
 seconds it ignores a repeated delivery of the same reply.
 
 To remove an integration before moving or uninstalling Chytanka, choose
-**Manage Connection… → Disconnect** and restart the agent. Chytanka backs up
+**Settings… → API → Manage Connection… → Disconnect** and restart the agent. Chytanka backs up
 existing files beside the original before saving, preserves other hooks and
 status line settings, and refuses ambiguous reader commands. Keep the hidden
 `.chytanka-*.bak` files private because they contain your previous settings.

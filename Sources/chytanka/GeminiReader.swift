@@ -10,8 +10,8 @@ enum GeminiReader {
     var errorDescription: String? {
       switch self {
       case .keychain: return String(localized: "Could not save the Gemini key in Keychain.")
-      case .keyDenied: return String(localized: "Chytanka was not allowed to read the Gemini key in Keychain. Choose Allow Access in Settings.")
-      case .noKey: return String(localized: "Add your Gemini API key in Settings → Voices first.")
+      case .keyDenied: return String(localized: "Chytanka was not allowed to read the Gemini key in Keychain. Allow access in Settings → API.")
+      case .noKey: return String(localized: "Add your Gemini API key in Settings → API first.")
       case .tooLong: return String(localized: "Select no more than 3,000 characters for Gemini reading.")
       case .authorization: return String(localized: "Gemini rejected the request. Check your API key, billing, and model access in Google AI Studio.")
       case .limit: return String(localized: "Gemini refused because of a rate or spending limit. Try again later or select a local voice.")

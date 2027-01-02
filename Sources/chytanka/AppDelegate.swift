@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   /// Tests answer here instead of in a dialog.
   var confirmClearLog: () -> Bool = AppDelegate.askToClearLog
   var confirmCloudPool: @MainActor (CloudProvider) -> Bool = { AppDelegate.askForCloudPool($0) }
+  /// An empty key removes the stored one. Tests put a stand-in here instead of Keychain.
+  var storeKey: (String, CloudProvider) throws -> Void = { try CloudReader.storeKey($0, for: $1) }
   /// Set by Control-Escape, cleared once the first sound of that reading is logged.
   private var readRequestedAt: ContinuousClock.Instant?
   private var readRoute = ""
@@ -132,7 +134,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     self.geminiKeys.onChange = { [weak self] in self?.showKeyAccess() }
   }
 
+  /// Never shown, because the app has no menu bar of its own. Without it Command-V does nothing in the fields of the keys.
+  static func editMenu() -> NSMenu {
+    let edit = NSMenu(title: "Edit")
+    for (title, action, key) in [
+      ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
+      ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a"),
+    ] { edit.addItem(withTitle: title, action: action, keyEquivalent: key) }
+    let item = NSMenuItem(), main = NSMenu()
+    item.submenu = edit
+    main.addItem(item)
+    return main
+  }
+
   func applicationDidFinishLaunching(_ notification: Notification) {
+    NSApp.mainMenu = Self.editMenu()
     readingLog = ReadingLog()
     ReadingSpeed.migrate(in: .standard, preferMarin: voicePreference.cloudVoice == .openAI(.marin))
     if let previous = voicePreference.migrateToSharedVoice() {
@@ -339,7 +355,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     connect(window.enabled, #selector(toggleEnabled))
     connect(window.login, #selector(toggleLaunchAtLogin))
     connect(window.summaries, #selector(toggleAllSummaries))
-    connect(window.allowKey, #selector(allowKeyAccess))
+    for controls in window.keys.values {
+      // Return in a field saves too.
+      connect(controls.field, #selector(saveTypedKeys))
+      connect(controls.allow, #selector(allowKeyAccess(_:)))
+    }
+    connect(window.saveKeys, #selector(saveTypedKeys))
+    connect(window.removeKey, #selector(removeStoredKey(_:)))
     connect(window.sessionVoices, #selector(toggleSessionVoices))
     connect(window.reviews, #selector(toggleReviews))
     for controls in window.agents.values {
@@ -361,7 +383,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
   // A sample has its Stop button only here, and summaries wait for it.
   func windowWillClose(_ notification: Notification) {
-    if notification.object is SettingsWindow, sampleVoice != nil { feedback.stop() }
+    guard let window = notification.object as? SettingsWindow else { return }
+    window.discardKeys()
+    if sampleVoice != nil { feedback.stop() }
   }
 
   // A voice downloaded in System Settings shows up when the user comes back.
@@ -376,9 +400,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     refreshLoginItem(window)
     window.voiceUnavailable.isHidden = defaultVoice != nil || HolosVoice(identifier: voicePreference.identifier) == nil
     let locked = lockedProvider
+    for provider in CloudProvider.allCases { window.show(keys(of: provider).access, of: provider) }
     window.show(keyAccess: locked.map { keys(of: $0).access } ?? .unknown, provider: locked ?? .openAI)
     window.summaries.state = summaries.isEnabled ? .on : .off
     window.show(summariesAvailable: summaryAvailable)
+    window.show(connectionsAvailable: summaries.isEnabled)
     window.sessionVoices.state = sessionVoices.isEnabled ? .on : .off
     window.sessionVoices.isEnabled = summaries.isEnabled
     window.reviews.state = summaries[.review] ? .on : .off
@@ -389,7 +415,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     for (agent, controls) in window.agents {
       controls.read.state = summaries[agent] ? .on : .off
       controls.read.isEnabled = summaryAvailable && summaries.isEnabled
-      controls.manage.isEnabled = summaries.isEnabled
       rebuildVoices(controls.voice, for: agent)
       // The saved choice stays and works again once each session no longer has its own voice.
       controls.voice.isEnabled = !random && summaries.isEnabled
@@ -428,10 +453,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
   }
 
   /// The one click that may bring the Keychain dialog up. It sends nothing anywhere.
-  @objc private func allowKeyAccess() { allowKey(of: lockedProvider ?? .openAI) }
-
-  func allowKey(of provider: CloudProvider) {
-    Task { _ = try? await keys(of: provider).value(interactive: true) }
+  @objc private func allowKeyAccess(_ sender: NSButton) {
+    let keys = keys(of: CloudProvider.allCases[sender.tag])
+    Task { _ = try? await keys.value(interactive: true) }
   }
 
   @objc private func togglePause() {
@@ -1305,35 +1329,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
   }
 
-  func setKey(of provider: CloudProvider) {
-    defer { refreshSettings(settingsWindow) }
-    NSApp.activate(ignoringOtherApps: true)
-    let alert = NSAlert()
-    alert.messageText = String(format: String(localized: "%@ API Key"), provider.name)
-    alert.informativeText = String(localized: "Paste a project API key. It is stored in this Mac’s Keychain. Use Remove Key to disconnect.")
-    let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
-    alert.accessoryView = field
-    alert.window.initialFirstResponder = field
-    alert.addButton(withTitle: String(localized: "Save"))
-    alert.addButton(withTitle: String(localized: "Cancel"))
-    alert.addButton(withTitle: String(localized: "Remove Key"))
-    let choice = alert.runModal()
-    let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    field.stringValue = ""
-    do {
-      if choice == .alertFirstButtonReturn, !key.isEmpty {
-        try CloudReader.storeKey(key, for: provider)
+  /// Saves every key typed on the API tab. A key that Keychain refuses stays in its field.
+  @objc private func saveTypedKeys() {
+    var failure: Error?
+    for (provider, key) in settingsWindow.typedKeys {
+      do {
+        try storeKey(key, provider)
+        settingsWindow.keys[provider]?.field.stringValue = ""
         keys(of: provider).replace(with: key)
-      } else if choice == .alertThirdButtonReturn {
-        try CloudReader.storeKey("", for: provider)
-        keys(of: provider).replace(with: nil)
-        stopUsing(provider)
-        voicePreference.clearCloudSelection(of: provider, local: Speaker.ukrainianVoices().first?.identifier)
-        dropFromPool(provider)
-      }
-    } catch {
-      showCloudError(error)
+      } catch { failure = error }
     }
+    refreshSettings(settingsWindow)
+    settingsWindow.showKeys(error: failure)
+  }
+
+  @objc private func removeStoredKey(_ sender: NSPopUpButton) {
+    let provider = CloudProvider.allCases[sender.selectedTag()]
+    do {
+      try storeKey("", provider)
+      keys(of: provider).replace(with: nil)
+      stopUsing(provider)
+      voicePreference.clearCloudSelection(of: provider, local: Speaker.ukrainianVoices().first?.identifier)
+      dropFromPool(provider)
+      settingsWindow.showKeys(error: nil)
+    } catch {
+      settingsWindow.showKeys(error: error)
+    }
+    refreshSettings(settingsWindow)
   }
 
   func showCloudError(_ error: Error) {

@@ -50,6 +50,7 @@ final class VoicesPaneTests: XCTestCase {
     }
 
     var pane: VoicesPane { delegate.settingsWindow.voicesPane }
+    func key(_ provider: CloudProvider) throws -> SettingsWindow.KeyControls { try XCTUnwrap(delegate.settingsWindow.keys[provider]) }
     func row(_ voice: String) throws -> VoicesPane.Controls { try XCTUnwrap(pane.controls[voice]) }
 
     func wait(_ condition: () -> Bool) async throws {
@@ -66,7 +67,7 @@ final class VoicesPaneTests: XCTestCase {
     let rig = Rig(key: .missing)
     defer { rig.close() }
     let window = rig.delegate.settingsWindow
-    XCTAssertEqual(window.toolbar?.items.map(\.label), ["General", "Voices", "Agents", "Log"])
+    XCTAssertEqual(window.toolbar?.items.map(\.label), ["General", "Voices", "Agents", "API", "Log"])
     window.show(.voices)
     XCTAssertTrue(window.contentView === rig.pane)
     XCTAssertEqual(window.toolbar?.selectedItemIdentifier?.rawValue, "voices")
@@ -75,11 +76,12 @@ final class VoicesPaneTests: XCTestCase {
     XCTAssertEqual(rig.pane.groups[2].voices.map(\.name), GeminiVoice.allCases.map(\.name))
     XCTAssertEqual(rig.pane.groups[0].voices.map(\.identifier), Speaker.ukrainianVoices().map(\.identifier))
     XCTAssertEqual(rig.pane.groups[1].voices.map(\.name), ["Marin", "Cedar", "Coral", "Sage", "Ash"])
-    try await rig.wait { rig.pane.keyButtons["OpenAI"]?.title == "Add Key" }
+    let openAI = try rig.key(.openAI)
+    try await rig.wait { rig.delegate.keys.access == .missing }
     XCTAssertFalse(try rig.row(ash).include.isEnabled || rig.row(ash).play.isEnabled)
-    XCTAssertNil(rig.pane.accessButtons["OpenAI"], "no key, nothing to allow")
+    XCTAssertTrue(openAI.allow.isHidden && openAI.allowed.isHidden, "no key, nothing to allow")
+    XCTAssertNil(openAI.field.window, "the keys are on the API tab")
     XCTAssertEqual(rig.pane.allButtons["OpenAI"]?.title, "OpenAI")
-    XCTAssertEqual(Set(rig.pane.keyButtons.keys), ["OpenAI", "Gemini"], "no key button for Apple and the voices of this Mac")
     XCTAssertEqual(rig.pane.allButtons["OpenAI"]?.isEnabled, false)
     window.show(.general)
     XCTAssertEqual(window.toolbar?.selectedItemIdentifier?.rawValue, "general")
@@ -219,21 +221,108 @@ final class VoicesPaneTests: XCTestCase {
   func testOnlyTheUserAsksMacOSForTheKey() async throws {
     let rig = Rig(key: .denied)
     defer { rig.close() }
-    var asked: [String] = []
-    rig.pane.onAllow = { asked.append($0) }
-    rig.delegate.settingsWindow.show(.voices)
-    XCTAssertEqual(rig.pane.keyButtons["OpenAI"]?.isHidden, true, "no Edit before the key is read")
-    try await rig.wait { rig.pane.accessButtons["OpenAI"]?.title == "Access needs allow" }
-    XCTAssertEqual(rig.pane.keyButtons["OpenAI"]?.title, "Edit", "the key is there")
-    XCTAssertEqual(rig.pane.keyButtons["OpenAI"]?.isHidden, false)
-    XCTAssertEqual(asked, [])
-    try XCTUnwrap(rig.pane.accessButtons["OpenAI"]).performClick(nil)
-    XCTAssertEqual(asked, ["OpenAI"])
+    let window = rig.delegate.settingsWindow, openAI = try rig.key(.openAI)
+    // The API tab reads the keys by itself, also when Voices was never open.
+    window.show(.api)
+    XCTAssertFalse(window.removeKey.isEnabled, "nothing is known before the key is read")
+    try await rig.wait { !openAI.allow.isHidden }
+    XCTAssertEqual(openAI.field.placeholderString, "••••••••••••", "the key is there")
+    XCTAssertEqual(window.removeKey.itemArray.dropFirst().filter { !$0.isHidden }.map(\.title), ["OpenAI"])
+    XCTAssertTrue(window.removeKey.isEnabled)
+    XCTAssertTrue(openAI.allowed.isHidden)
+    XCTAssertTrue(try rig.key(.gemini).allow.isHidden, "each provider has its own state")
     rig.delegate.keys.replace(with: "synthetic")
-    let allowed = try XCTUnwrap(rig.pane.accessButtons["OpenAI"])
-    XCTAssertEqual(allowed.title, "Access allowed")
-    allowed.performClick(nil)
-    XCTAssertEqual(asked, ["OpenAI"], "nothing more to allow")
+    XCTAssertTrue(openAI.allow.isHidden, "nothing more to allow")
+    XCTAssertFalse(openAI.allowed.isHidden)
+  }
+
+  @MainActor
+  func testAPITabHoldsTheKeysAndTheConnections() throws {
+    let rig = Rig(key: .missing)
+    defer { rig.close() }
+    let window = rig.delegate.settingsWindow
+    let manage = try SummaryAgent.connected.map { try XCTUnwrap(window.agents[$0]).manage }
+    let fields = try CloudProvider.allCases.map { try rig.key($0).field }
+    for page in SettingsWindow.Page.allCases {
+      window.show(page)
+      XCTAssertTrue((manage + fields).allSatisfy { ($0.window != nil) == (page == .api) }, page.rawValue)
+    }
+    window.show(.api)
+    XCTAssertTrue(manage.allSatisfy(\.isEnabled))
+    let note = window.connectionsNote.stringValue
+    rig.delegate.summaries.isEnabled = false
+    rig.delegate.refreshSettings(window)
+    XCTAssertFalse(manage.contains(where: \.isEnabled))
+    XCTAssertNotEqual(window.connectionsNote.stringValue, note, "the tab says why")
+    let line = window.frame.height
+    // The Ukrainian text needs two lines.
+    window.connectionsNote.stringValue = "Щоб змінити підключення, увімкніть висновки агентів на вкладці «Агенти»."
+    window.show(.api)
+    XCTAssertGreaterThan(window.frame.height, line)
+  }
+
+  @MainActor
+  func testKeysAreTypedSavedAndRemovedOnTheTab() async throws {
+    let rig = Rig(key: .missing)
+    defer { rig.close() }
+    var stored: [String] = [], refused: CloudProvider?
+    rig.delegate.storeKey = { key, provider in
+      if provider == refused { throw GeminiReader.Failure.keychain }
+      stored.append(provider.name + "=" + key)
+    }
+    let window = rig.delegate.settingsWindow, openAI = try rig.key(.openAI), gemini = try rig.key(.gemini)
+    window.show(.api)
+    try await rig.wait { rig.delegate.keys.access == .missing && rig.delegate.geminiKeys.access == .missing }
+    func type(_ text: String, _ field: NSTextField) {
+      field.stringValue = text
+      window.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+    }
+    XCTAssertFalse(window.saveKeys.isEnabled || window.cancelKeys.isEnabled || window.removeKey.isEnabled)
+    type("  ", openAI.field)
+    XCTAssertFalse(window.saveKeys.isEnabled)
+    XCTAssertTrue(window.cancelKeys.isEnabled, "spaces can be dropped too")
+    type("synthetic", openAI.field)
+    window.cancelKeys.performClick(nil)
+    XCTAssertEqual(openAI.field.stringValue, "")
+    type("synthetic", openAI.field)
+    window.show(.general)
+    window.show(.api)
+    XCTAssertEqual(openAI.field.stringValue, "", "another tab drops what was typed")
+    XCTAssertEqual(stored, [])
+
+    // Keychain refuses one of two: that one stays in its field and the note says so.
+    refused = .gemini
+    type(" synthetic ", openAI.field)
+    type("other", gemini.field)
+    let note = window.keysNote.stringValue
+    window.saveKeys.performClick(nil)
+    XCTAssertEqual(stored, ["OpenAI=synthetic"])
+    XCTAssertEqual([openAI.field.stringValue, gemini.field.stringValue], ["", "other"])
+    XCTAssertEqual(window.keysNote.stringValue, GeminiReader.Failure.keychain.localizedDescription)
+    XCTAssertTrue(rig.delegate.keys.isReady && !rig.delegate.geminiKeys.isReady && window.saveKeys.isEnabled)
+    XCTAssertEqual(openAI.field.placeholderString, "••••••••••••")
+    refused = nil
+    window.saveKeys.performClick(nil)
+    XCTAssertEqual(stored.last, "Gemini=other")
+    XCTAssertEqual(window.keysNote.stringValue, note)
+    XCTAssertFalse(window.saveKeys.isEnabled || gemini.allowed.isHidden)
+
+    window.removeKey.selectItem(withTitle: "Gemini")
+    window.removeKey.sendAction(window.removeKey.action, to: window.removeKey.target)
+    XCTAssertEqual(stored.last, "Gemini=")
+    XCTAssertEqual([rig.delegate.keys.access, rig.delegate.geminiKeys.access], [.ready, .missing], "only the chosen one")
+    XCTAssertEqual(rig.requests.all, [], "no key is tried")
+  }
+
+  @MainActor
+  func testCommandVPastesIntoAField() throws {
+    let field = NSSecureTextField(), menu = AppDelegate.editMenu()
+    let paste = try XCTUnwrap(menu.items.first?.submenu?.items.first { $0.keyEquivalent == "v" })
+    XCTAssertEqual(paste.keyEquivalentModifierMask, .command)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 40), styleMask: .titled, backing: .buffered, defer: true)
+    window.contentView?.addSubview(field)
+    window.makeFirstResponder(field)
+    XCTAssertEqual(window.fieldEditor(false, for: field)?.responds(to: paste.action), true)
   }
 
   @MainActor
@@ -270,7 +359,7 @@ final class VoicesPaneTests: XCTestCase {
     defer { rig.close() }
     rig.delegate.confirmCloudPool = { _ in rig.alerts += 1; return true }
     rig.delegate.settingsWindow.show(.voices)
-    try await rig.wait { rig.delegate.geminiKeys.isReady && rig.pane.keyButtons["Gemini"]?.title == "Edit" }
+    try await rig.wait { rig.delegate.geminiKeys.isReady && !rig.pane.foldButtons.isEmpty }
     XCTAssertEqual(Set(rig.pane.foldButtons.keys), Set(GeminiVoice.categories.map(\.name)))
     let bodi = GeminiVoice.voice("Bodi").identifier
     XCTAssertTrue(try rig.row(bodi).include.isHiddenOrHasHiddenAncestor)
@@ -287,8 +376,9 @@ final class VoicesPaneTests: XCTestCase {
     XCTAssertEqual([tutor.state, gemini.state], [.on, .mixed])
     try rig.row(bodi).include.performClick(nil)
     XCTAssertEqual(tutor.state, .mixed)
-    // The list is built again when the state of the key changes.
+    // Without the key the note changes, so the list is built again.
     rig.delegate.geminiKeys.replace(with: nil)
+    XCTAssertEqual(rig.pane.groups[2].note, "To use these voices, add a Gemini key in API.")
     XCTAssertFalse(tutor === rig.pane.allButtons["Tutor"])
     XCTAssertFalse(try rig.row(bodi).include.isHiddenOrHasHiddenAncestor, "an open category stays open")
     XCTAssertEqual(rig.requests.all, [], "choosing sends nothing")
@@ -368,7 +458,7 @@ final class VoicesPaneTests: XCTestCase {
     XCTAssertNil(rig.delegate.sampleVoice)
     XCTAssertFalse(rig.delegate.feedback.isSpeaking)
     window.show(.voices)
-    try await rig.wait { rig.pane.accessButtons["OpenAI"]?.title == "Access needs allow" }
+    try await rig.wait { window.keys[.openAI]?.allow.isHidden == false }
   }
 
   @MainActor
@@ -379,9 +469,9 @@ final class VoicesPaneTests: XCTestCase {
     rig.delegate.confirmCloudPool = { asked.append($0); return true }
     let fola = GeminiVoice.fola.identifier
     rig.delegate.settingsWindow.show(.voices)
-    try await rig.wait { rig.delegate.keys.isReady && rig.pane.keyButtons["Gemini"]?.title == "Add Key" }
-    XCTAssertEqual(rig.pane.keyButtons["OpenAI"]?.title, "Edit")
-    XCTAssertEqual(rig.pane.accessButtons["OpenAI"]?.title, "Access allowed")
+    try await rig.wait { rig.delegate.keys.isReady && rig.delegate.geminiKeys.access == .missing }
+    XCTAssertEqual(try rig.key(.gemini).field.placeholderString, "")
+    XCTAssertFalse(try rig.key(.openAI).allowed.isHidden)
     XCTAssertTrue(try rig.row(ash).include.isEnabled)
     XCTAssertFalse(try rig.row(fola).include.isEnabled)
     try rig.row(ash).include.performClick(nil)
