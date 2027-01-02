@@ -30,6 +30,43 @@ final class SettingsMenuTests: XCTestCase {
   }
 
   @MainActor
+  func testReviewsAskBeforeACloudVoiceReadsThem() throws {
+    _ = NSApplication.shared
+    let defaults = try makeDefaults()
+    let preference = VoicePreference(in: defaults)
+    let delegate = AppDelegate(speaker: Speaker(enqueue: { _, _ in }), feedback: Speaker(enqueue: { _, _ in }), settingsDefaults: defaults)
+    let window = delegate.settingsWindow
+    var questions = 0
+    func click(answer: NSApplication.ModalResponse) {
+      let timer = Timer(timeInterval: 0.1, repeats: false) { _ in
+        MainActor.assumeIsolated {
+          questions += 1
+          NSApp.stopModal(withCode: answer)
+        }
+      }
+      RunLoop.main.add(timer, forMode: .modalPanel)
+      // Off while no socket is open, as in this test.
+      window.reviews.isEnabled = true
+      window.reviews.performClick(nil)
+      timer.invalidate()
+    }
+    click(answer: .alertFirstButtonReturn)
+    XCTAssertTrue(delegate.summaries[.review] && window.reviews.state == .on)
+    click(answer: .alertFirstButtonReturn)
+    XCTAssertEqual(questions, 0, "a local voice needs no question")
+
+    preference.select(OpenAIVoice.sage.identifier, for: nil) { _ in true }
+    click(answer: .alertFirstButtonReturn)
+    XCTAssertTrue(!delegate.summaries[.review] && window.reviews.state == .off)
+    click(answer: .alertSecondButtonReturn)
+    XCTAssertTrue(delegate.summaries[.review] && window.reviews.state == .on)
+    XCTAssertEqual(questions, 2)
+    click(answer: .alertFirstButtonReturn)
+    XCTAssertFalse(delegate.summaries[.review])
+    XCTAssertEqual(questions, 2, "switching off needs no question")
+  }
+
+  @MainActor
   func testMenuRowsStayTheSameInEveryState() async throws {
     _ = NSApplication.shared
     let speaker = Speaker(pauseSpeech: { _ in true }, resumeSpeech: { _ in true }, enqueue: { _, _ in })

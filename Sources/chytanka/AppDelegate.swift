@@ -849,17 +849,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     guard let agent = SummaryAgent(rawValue: UInt8(sender.tag)) else { return }
     defer { refreshSettings(settingsWindow) }
     let enable = !summaries[agent]
-    if agent == .pi, enable,
-       let voice = CloudVoice(identifier: voicePreference.effectiveIdentifier(for: agent)) {
-      guard confirmCloudVoice(voice, agent: agent, upgrading: false),
-            voicePreference.effectiveIdentifier(for: agent) == voice.identifier else { return }
-    }
+    guard agent != .pi || !enable || allowsCloudVoice(for: agent) else { return }
     setSummaries(agent, enabled: enable)
   }
 
+  /// True at once for a local voice. The user may change the voice while the question is open.
+  private func allowsCloudVoice(for agent: SummaryAgent) -> Bool {
+    guard let voice = CloudVoice(identifier: voicePreference.effectiveIdentifier(for: agent)) else { return true }
+    return confirmCloudVoice(voice, agent: agent, upgrading: false)
+      && voicePreference.effectiveIdentifier(for: agent) == voice.identifier
+  }
+
   @objc private func toggleReviews() {
-    setSummaries(.review, enabled: settingsWindow.reviews.state == .on)
-    refreshSettings(settingsWindow)
+    defer { refreshSettings(settingsWindow) }
+    let enable = !summaries[.review]
+    guard !enable || allowsCloudVoice(for: .review) else { return }
+    setSummaries(.review, enabled: enable)
   }
 
   private static func piCloudNotice(_ provider: CloudProvider) -> String {
