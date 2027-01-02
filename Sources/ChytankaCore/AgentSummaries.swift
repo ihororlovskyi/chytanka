@@ -10,7 +10,7 @@ public enum SummaryAgent: UInt8, CaseIterable {
   public static let connected: [SummaryAgent] = [.claude, .codex, .pi]
 
   public var name: String {
-    switch self { case .claude: "Claude Code"; case .codex: "Codex CLI"; case .pi: "Pi"; case .review: "Cross-review" }
+    switch self { case .claude: "Claude Code"; case .codex: "Codex CLI"; case .pi: "Pi"; case .review: String(localized: "Cross-review") }
   }
   public var argument: String {
     switch self { case .claude: "claude"; case .codex: "codex"; case .pi: "pi"; case .review: "review" }

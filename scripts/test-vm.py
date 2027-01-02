@@ -349,6 +349,21 @@ def check_reviews(vm, app):
   return "silent at first, read while its switch is on, silent again; the summary of Claude Code is read each time"
 
 
+def check_foreign(vm, app):
+  """A session that a program started ("claude -p") is silent, the one of the user after it is read."""
+  since = app.mark()
+  event = {"hook_event_name": "Stop", "session_id": "vm-foreign", "prompt_id": since, "cwd": "/tmp", "last_assistant_message": "♆ " + SHORT.format(0)}
+  vm.run(f"CLAUDE_CODE_ENTRYPOINT=sdk-cli /usr/bin/python3 {APP}/Contents/Resources/agent-stop.py claude-parallel",
+         stdin=json.dumps(event).encode())
+  app.send([SHORT])
+  app.wait_log(since, "claude end finished", 60)
+  time.sleep(3)
+  events = [line for line in app.log(since) if line.startswith("summary")]
+  if len(events) != 2:
+    raise Failed(f"events: {events}")
+  return "only the session of the user is read"
+
+
 def check_pause(vm, app):
   since = app.mark()
   app.send([LONG])
@@ -454,6 +469,7 @@ def common_checks(report, vm, app, key, update_message, opened):
   else:
     check("speed", "three reading speeds", lambda: check_speeds(vm, app), [f"{key}-queue"])
     check("reviews", "start and results of a review", lambda: check_reviews(vm, app), [f"{key}-queue"])
+    check("foreign", "a session that a program started", lambda: check_foreign(vm, app), [f"{key}-queue"])
   check("pause", "Escape pauses and resumes", lambda: check_pause(vm, app), [f"{key}-queue"])
   check("stop-menu", "Stop in the menu", lambda: check_stop(vm, app, lambda: app.menu("Stop")), [f"{key}-queue"])
   check("stop-key", "Control-Escape stops", lambda: check_stop(
