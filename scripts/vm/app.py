@@ -1,7 +1,7 @@
 """What the tests have to know about Chytanka: its names, its VM, and how it shows that macOS lets it work."""
-from auth import ask_person, forget_privacy, needs_person, show_question
+from auth import OTHER_BUILD, ask_person, forget_privacy, needs_person, show_question
 from sound import SoundVM
-from tartvm import Failed
+from tartvm import Failed, Skipped
 
 
 class App:
@@ -33,7 +33,11 @@ class App:
   }
   # What no VM can show. A person checks it on a Mac, and no result here speaks about it.
   apart = ("sound of real speakers and headphones", "OpenAI and Gemini voices, translation", "HolosTTS voices",
-           "summaries of real agents")
+           "summaries of real agents", "an installation on a Mac that never had the app")
+  # Settings that the app writes by itself: another app of the VM may not count that as a change.
+  own_settings = ()
+  # Whether macOS has a question for a person only when a new build replaces one that was used.
+  asks_after_update = False
   PERMISSIONS = ("Accessibility",)
   ALLOWED = "the app logs accessibility trusted: true"
 
@@ -80,29 +84,30 @@ class App:
     return self.ALLOWED
 
   def ask_person(self):
+    if self.trusted():
+      return self.ALLOWED
+    # The row of an older signature would stand in the way of a person who allows this one.
+    self.quit()
+    forget_privacy(self.vm, self.bundle)
     self.open()
     ask_person(self.vm, self.name, "Accessibility")
     # Whoever chose Cancel has not allowed the app, and that is no fault of the app.
     return self.authorize()
 
-  def new_build(self):
-    """The same for an update, which macOS can take for another app."""
-    if not self.trusted():
-      # The row of the old build would stand in the way of a person who allows the new one.
-      self.quit()
-      forget_privacy(self.vm, self.bundle)
-    return self.authorize()
+  # An update with another signature has no permission. The one that was given stays for the builds it was given to.
+  new_build = authorize
 
   def for_person(self):
     """In a window: the question of macOS stays open."""
     if not self.trusted():
-      self.quit()
-      forget_privacy(self.vm, self.bundle)
-      self.open()
       if not show_question(self.vm, self.name, "Accessibility"):
-        raise Failed("macOS shows no question about Accessibility")
+        raise Skipped(OTHER_BUILD)
       needs_person(self.name, self.PERMISSIONS)
     return self.ALLOWED
+
+  def forget(self):
+    """What the uninstall leaves and a new installation must not find. The settings are gone already."""
+    self.vm.run("rm -rf ~/Library/Logs/Chytanka")
 
   def settings(self):
     self.open()

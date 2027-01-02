@@ -16,5 +16,6 @@ jobs:
           persist-credentials: false
       # The tests of the VM runner need no VM.
       - run: python3 scripts/vm/test_vmtest.py
+      - run: python3 scripts/vm/test_shared.py
       - run: swift test
       - run: plutil -lint Resources/Info.plist Resources/uk.lproj/Localizable.strings

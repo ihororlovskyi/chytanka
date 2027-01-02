@@ -7,7 +7,7 @@
 #
 # --rc signs with one certificate, so that macOS keeps the permissions between candidates.
 # CHYTANKA_SIGN_IDENTITY takes another one, or - for an ad-hoc signature.
-# Exit code 1: it did not pass. Exit code 3: built, but this Mac has no VM of scripts/test-vm.py to test it.
+# Exit code 1: it did not pass. Exit code 3: built, but not tested: the VM of scripts/test-vm.py is not there or not free.
 set -e
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -84,9 +84,14 @@ if [ "$MODE" = --rc ]; then
   codesign --verify --deep --strict "$APP"
   plutil -lint "$PLIST" >/dev/null
   # The last line stays the path of the app.
-  if [ -d "${TART_HOME:-$HOME/.tart}/vms/sonoma-base" ]; then
+  if [ -d "${TART_HOME:-$HOME/.tart}/vms/apps-shared" ]; then
     STATUS=0
     "$SCRIPT_DIR/test-vm.py" --candidate "$APP" >&2 || STATUS=$?
+    if [ "$STATUS" = 2 ]; then
+      echo "$APP"
+      echo "Built, but NOT TESTED: the VM was not free or not ready. Run scripts/test-vm.py --candidate '$APP' --wait 60" >&2
+      exit 3
+    fi
     if [ "$STATUS" != 0 ]; then
       echo "Built $APP, but its tests in a VM did not all pass (exit $STATUS). Do not install or release it." >&2
       exit 1

@@ -11,6 +11,8 @@ SETTINGS = "com.apple.systempreferences"
 REQUEST = "com.apple.accessibility.universalAccessAuthWarn"
 PANES = {"Accessibility": "Privacy_Accessibility", "Input Monitoring": "Privacy_ListenEvent"}
 ANSWER = 60 * 60
+OTHER_BUILD = ("macOS shows no question: its switch is on for a build with another signature. `prepare` gives the place to this one, and "
+               "the other loses it")
 
 
 def needs_person(name, permissions):
