@@ -345,7 +345,7 @@ class BlockedTest(unittest.TestCase):
   def blocked(self, button, running=False):
     script, vm, app = test_script(), mock.Mock(), mock.Mock()
     vm.run.return_value.text = "assessments enabled"
-    vm.element.side_effect = lambda _, role, name: name == button
+    vm.element.side_effect = lambda _, role, name: running if role == "AXMenuBarItem" else name == button
     vm.wait_for.side_effect = lambda _, body, *__: body()
     app.running.return_value = running
     with mock.patch.object(script.vmtest, "App"):
@@ -613,7 +613,8 @@ class GatekeeperTest(unittest.TestCase):
       vm, app = mock.Mock(), mock.Mock(path="/Applications/X.app")
       vm.run.return_value.text = "assessments enabled"
       vm.elements.return_value = [{"id": "cmdOpen:", "x": 0, "y": 0, "w": 1, "h": 1}]
-      vm.element.return_value = {"role": "AXButton"} if warned else None
+      # The process is there in both cases. The icon appears after the answer.
+      vm.element.side_effect = lambda _, role, __: (warned and not vm.press.called) if role == "AXButton" else not warned or vm.press.called
       vm.wait_for.side_effect = lambda _, body, *__: body()
       with mock.patch.object(vmtest.time, "sleep"):
         text = vmtest.open_past_gatekeeper(vm, app)

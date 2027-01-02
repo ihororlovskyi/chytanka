@@ -174,7 +174,7 @@ def check_blocked(vm, app):
   opening = vm.background(f"open {APP}")
   try:
     button = vm.wait_for("the warning or the app", lambda: next(
-      (name for name in ("OK", "Cancel") if vm.element(GATEKEEPER, "AXButton", name)), app.running() and "none"), 30)
+      (name for name in ("OK", "Cancel") if vm.element(GATEKEEPER, "AXButton", name)), vmtest.shown(vm) and "none"), 30)
     if button != "none":
       vm.press(GATEKEEPER, "AXButton", button)
     opening.communicate(timeout=30)

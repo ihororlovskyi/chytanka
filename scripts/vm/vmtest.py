@@ -147,6 +147,11 @@ def install_release(vm, app):
   return installed(vm, app)
 
 
+def shown(vm):
+  """The process alone is no sign: macOS starts it and lets it wait behind the warning."""
+  return vm.element(App.bundle, "AXMenuBarItem", "")
+
+
 def open_past_gatekeeper(vm, app):
   """The way of a user: Open in the context menu of Finder, then Open in the warning."""
   if vm.run("spctl --status").text != "assessments enabled":
@@ -160,11 +165,11 @@ def open_past_gatekeeper(vm, app):
   vm.ui("click", item["x"] + item["w"] // 2, item["y"] + item["h"] // 2)
   # macOS remembers a build that was opened in this VM before.
   warning = lambda: vm.element(GATEKEEPER, "AXButton", "Open")
-  vm.wait_for("the warning or the app", lambda: warning() or app.running(), 30)
+  vm.wait_for("the warning or the app", lambda: warning() or shown(vm), 30)
   asked = bool(warning())
   if asked:
     vm.press(GATEKEEPER, "AXButton", "Open")
-  vm.wait_for("the app runs", app.running)
+  vm.wait_for("the menu bar icon", lambda: shown(vm), 30)
   return "Gatekeeper is on, " + ("the first open goes through its warning" if asked else "and knows this build from an earlier job")
 
 
